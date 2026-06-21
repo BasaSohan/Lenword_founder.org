@@ -1,0 +1,2703 @@
+LENWORD Validate — Complete Backend + Integration Prompt
+
+For: DeepSeek v3 / DeepSeek V4 Flash (or any capable code model)
+
+Stack: TanStack Start + Supabase + Groq AI + TypeScript
+
+
+CONTEXT: WHAT ALREADY EXISTS (DO NOT REBUILD)
+
+I have a fully-built TanStack Start frontend. Here is the exact tech stack:
+
+json{
+  "framework": "TanStack Start (v1.168) + TanStack Router (file-based routing)",
+  "bundler": "Vite 7 via @lovable.dev/vite-tanstack-config",
+  "runtime": "Bun + Nitro (SSR)",
+  "ui": "Tailwind CSS v4 + shadcn/ui + Radix UI",
+  "animation": "Framer Motion",
+  "forms": "react-hook-form + zod",
+  "charts": "recharts",
+  "http": "TanStack Query v5 for client data fetching",
+  "server_functions": "createServerFn() from @tanstack/react-start"
+}
+
+Existing routes (already built, static UI only):
+
+
+/ — Landing page (marketing)
+/app/dashboard — Founder dashboard with metrics, charts, reports table, AI recommendations
+/app/reports — Reports history table with filter/search UI
+/app — App shell layout with sidebar, header, outlet
+
+
+Key design tokens already in src/styles.css:
+
+
+--gradient-primary: linear-gradient(135deg, #00BBCC 0%, #0891B2 50%, #6366F1 100%)
+Glass utilities: .glass, .glass-strong, .glass-card
+.btn-primary, .gradient-text, .animate-float, .animate-aurora
+Font: Inter (body), Space Grotesk (display)
+Dark theme only. Background oklch(0.07 0.014 210) ≈ #090C14
+
+
+Server function pattern (already in use):
+
+typescript// src/lib/api/example.functions.ts
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+
+export const getGreeting = createServerFn({ method: "POST" })
+  .inputValidator(z.object({ name: z.string() }))
+  .handler(async ({ data }) => {
+    return { greeting: `Hello ${data.name}` };
+  });
+
+
+WHAT I NEED YOU TO BUILD
+
+Build the complete backend, authentication, database, AI integration, and all missing frontend routes for LENWORD Validate — the founder startup validation product.
+
+
+PRODUCT SPEC
+
+LENWORD Validate helps startup founders:
+
+
+Create a startup profile
+Fill a multi-step questionnaire (9 sections)
+Get an AI-generated validation report with scores, SWOT, risks, recommendations
+Track improvement over time
+Download reports as PDF
+
+
+Questionnaire sections:
+
+
+Problem — What problem are you solving? Who has this problem?
+Solution — What is your solution? How does it work?
+Market — TAM/SAM/SOM estimates, market growth rate
+Customers — ICP, customer segments, customer evidence
+Revenue — Business model, pricing, unit economics
+Competition — Competitors, differentiators, moat
+Team — Founders, relevant experience, advisors
+Traction — Users, revenue, growth, milestones
+Funding — Current funding, amount seeking, use of funds
+
+
+AI Report output includes:
+
+
+Composite validation score (0–100)
+Sub-scores: Problem (0–100), Market (0–100), Product (0–100), Team (0–100), Traction (0–100), Business Model (0–100)
+Executive Summary (3–4 sentences)
+Startup Snapshot (key facts extracted)
+SWOT Analysis (3–5 bullets each quadrant)
+Top 5 Risks with severity (high/medium/low)
+Top 5 Recommendations (actionable, specific)
+Investor Readiness Grade (A+/A/A-/B+/B/B-/C/D)
+Market Insights
+
+
+
+SUPABASE DATABASE SCHEMA
+
+Create this exact schema. Use Row Level Security (RLS) on every table.
+
+sql-- ============================================================
+-- LENWORD VALIDATE — Supabase Schema
+-- ============================================================
+
+-- Enable UUID extension
+create extension if not exists "uuid-ossp";
+
+-- ============================================================
+-- PROFILES (extends auth.users)
+-- ============================================================
+create table public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  email text not null,
+  full_name text,
+  avatar_url text,
+  company_name text,
+  role text default 'founder',
+  plan text default 'free',           -- 'free' | 'pro' | 'scale'
+  reports_used integer default 0,
+  reports_limit integer default 1,    -- free = 1, pro = 10, scale = unlimited (-1)
+  onboarded boolean default false,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+
+-- RLS
+alter table public.profiles enable row level security;
+create policy "profiles_own" on public.profiles
+  for all using (auth.uid() = id);
+
+-- Auto-create profile on signup
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer as $$
+begin
+  insert into public.profiles (id, email, full_name)
+  values (
+    new.id,
+    new.email,
+    coalesce(new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1))
+  );
+  return new;
+end;
+$$;
+
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute procedure public.handle_new_user();
+
+-- ============================================================
+-- STARTUPS
+-- ============================================================
+create table public.startups (
+  id uuid primary key default uuid_generate_v4(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  name text not null,
+  tagline text,
+  industry text,
+  stage text,                          -- 'idea' | 'validation' | 'mvp' | 'early_revenue'
+  website text,
+  logo_url text,
+  is_active boolean default true,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+
+alter table public.startups enable row level security;
+create policy "startups_own" on public.startups
+  for all using (auth.uid() = user_id);
+
+-- ============================================================
+-- QUESTIONNAIRE RESPONSES
+-- ============================================================
+create table public.questionnaire_responses (
+  id uuid primary key default uuid_generate_v4(),
+  startup_id uuid not null references public.startups(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  
+  -- Section 1: Problem
+  problem_statement text,
+  problem_target_audience text,
+  problem_urgency text,               -- 'critical' | 'important' | 'nice-to-have'
+  problem_evidence text,
+  
+  -- Section 2: Solution
+  solution_description text,
+  solution_unique_value text,
+  solution_how_it_works text,
+  solution_unfair_advantage text,
+  
+  -- Section 3: Market
+  market_tam_size text,
+  market_sam_size text,
+  market_som_size text,
+  market_growth_rate text,
+  market_timing_why_now text,
+  
+  -- Section 4: Customers
+  icp_description text,
+  customer_segments text,
+  customer_interviews_done integer default 0,
+  customer_evidence text,
+  customer_pain_intensity text,
+  
+  -- Section 5: Revenue
+  business_model text,
+  pricing_model text,
+  price_point text,
+  revenue_current text,
+  unit_economics text,
+  
+  -- Section 6: Competition
+  main_competitors text,
+  competitive_advantages text,
+  market_differentiation text,
+  defensibility_moat text,
+  
+  -- Section 7: Team
+  founders_description text,
+  team_size integer default 1,
+  relevant_experience text,
+  advisors text,
+  team_gaps text,
+  
+  -- Section 8: Traction
+  current_users integer default 0,
+  revenue_monthly text,
+  growth_rate text,
+  key_milestones text,
+  notable_customers text,
+  
+  -- Section 9: Funding
+  funding_raised text,
+  current_investors text,
+  funding_seeking text,
+  use_of_funds text,
+  runway_months integer,
+  
+  -- Meta
+  current_section integer default 1,  -- which section they're on (1-9)
+  is_complete boolean default false,
+  completed_at timestamptz,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+
+alter table public.questionnaire_responses enable row level security;
+create policy "questionnaire_own" on public.questionnaire_responses
+  for all using (auth.uid() = user_id);
+
+-- ============================================================
+-- VALIDATION REPORTS
+-- ============================================================
+create table public.validation_reports (
+  id uuid primary key default uuid_generate_v4(),
+  startup_id uuid not null references public.startups(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  questionnaire_id uuid references public.questionnaire_responses(id),
+  
+  -- Overall scores
+  composite_score integer,             -- 0-100
+  score_problem integer,
+  score_market integer,
+  score_product integer,
+  score_team integer,
+  score_traction integer,
+  score_business_model integer,
+  investor_readiness_grade text,       -- 'A+' | 'A' | 'A-' | 'B+' | 'B' | 'B-' | 'C' | 'D'
+  
+  -- AI-generated content (stored as JSONB)
+  executive_summary text,
+  startup_snapshot jsonb,              -- { name, stage, market, team_size, revenue, etc. }
+  
+  swot_strengths jsonb,                -- string[]
+  swot_weaknesses jsonb,               -- string[]
+  swot_opportunities jsonb,            -- string[]
+  swot_threats jsonb,                  -- string[]
+  
+  risks jsonb,                         -- { title, description, severity, mitigation }[]
+  recommendations jsonb,               -- { title, description, impact, effort, timeframe }[]
+  market_insights jsonb,               -- { tam, competition_level, timing_score, notes }
+  
+  -- Meta
+  version integer default 1,
+  status text default 'generating',   -- 'generating' | 'ready' | 'failed'
+  generation_error text,
+  ai_model_used text,
+  tokens_used integer,
+  processing_time_ms integer,
+  
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+
+alter table public.validation_reports enable row level security;
+create policy "reports_own" on public.validation_reports
+  for all using (auth.uid() = user_id);
+
+-- ============================================================
+-- INDEXES
+-- ============================================================
+create index idx_startups_user_id on public.startups(user_id);
+create index idx_questionnaire_startup_id on public.questionnaire_responses(startup_id);
+create index idx_questionnaire_user_id on public.questionnaire_responses(user_id);
+create index idx_reports_startup_id on public.validation_reports(startup_id);
+create index idx_reports_user_id on public.validation_reports(user_id);
+create index idx_reports_status on public.validation_reports(status);
+create index idx_reports_created_at on public.validation_reports(created_at desc);
+
+
+FILE STRUCTURE TO CREATE
+
+Build all of the following files. Existing files must not be modified unless explicitly stated.
+
+src/
+├── lib/
+│   ├── supabase/
+│   │   ├── client.ts              ← browser Supabase client
+│   │   ├── server.ts              ← server-only Supabase client (service role)
+│   │   └── types.ts               ← generated DB types + helper types
+│   │
+│   ├── api/
+│   │   ├── auth.functions.ts      ← signup, login, logout, getSession serverFns
+│   │   ├── startups.functions.ts  ← CRUD for startups
+│   │   ├── questionnaire.functions.ts ← save progress, submit questionnaire
+│   │   ├── reports.functions.ts   ← get reports, get single report
+│   │   └── profile.functions.ts   ← get/update profile
+│   │
+│   ├── ai/
+│   │   └── validate.ts            ← Groq AI validation engine
+│   │
+│   └── pdf/
+│       └── report-generator.ts    ← PDF generation from report data
+│
+├── hooks/
+│   ├── use-auth.ts                ← auth state hook
+│   ├── use-startups.ts            ← startups CRUD hooks
+│   ├── use-questionnaire.ts       ← questionnaire state + save hooks
+│   └── use-reports.ts             ← reports query hooks
+│
+└── routes/
+    ├── auth.tsx                   ← /auth layout (no sidebar)
+    ├── auth.login.tsx             ← /auth/login
+    ├── auth.signup.tsx            ← /auth/signup
+    ├── auth.verify.tsx            ← /auth/verify (check email)
+    ├── app.tsx                    ← MODIFY: wire real auth + user data
+    ├── app.dashboard.tsx          ← MODIFY: wire real data
+    ├── app.reports.tsx            ← MODIFY: wire real data
+    ├── app.validate.tsx           ← /app/validate (create/select startup)
+    ├── app.validate.$startupId.tsx ← /app/validate/:startupId (questionnaire)
+    └── app.reports.$reportId.tsx  ← /app/reports/:reportId (full report view)
+
+
+IMPLEMENTATION INSTRUCTIONS
+
+1. SUPABASE CLIENT SETUP
+
+src/lib/supabase/client.ts — Browser client (used in React components/hooks):
+
+typescriptimport { createBrowserClient } from "@supabase/ssr";
+import type { Database } from "./types";
+
+export const supabase = createBrowserClient<Database>(
+  import.meta.env.VITE_SUPABASE_URL!,
+  import.meta.env.VITE_SUPABASE_ANON_KEY!
+);
+
+src/lib/supabase/server.ts — Server-only client (used inside createServerFn handlers ONLY):
+
+typescript// This file is server-only. Never import from client components.
+import { createClient } from "@supabase/supabase-js";
+import type { Database } from "./types";
+import { getServerConfig } from "../config.server";
+
+export function getSupabaseServerClient() {
+  const config = getServerConfig();
+  return createClient<Database>(
+    config.supabaseUrl,
+    config.supabaseServiceKey,   // service_role key — bypasses RLS for admin ops
+    { auth: { persistSession: false } }
+  );
+}
+
+// For user-context requests (respects RLS):
+export function getSupabaseUserClient(accessToken: string) {
+  const config = getServerConfig();
+  const client = createClient<Database>(
+    config.supabaseUrl,
+    config.supabaseAnonKey
+  );
+  client.auth.setSession({ access_token: accessToken, refresh_token: "" });
+  return client;
+}
+
+src/lib/config.server.ts — Add Supabase + Groq env vars (MODIFY existing file):
+
+typescriptexport function getServerConfig() {
+  return {
+    nodeEnv: process.env.NODE_ENV,
+    supabaseUrl: process.env.SUPABASE_URL!,
+    supabaseAnonKey: process.env.SUPABASE_ANON_KEY!,
+    supabaseServiceKey: process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    groqApiKey: process.env.GROQ_API_KEY!,
+  };
+}
+
+src/lib/supabase/types.ts — Define TypeScript types matching the schema exactly:
+
+typescript// Database types generated from schema
+
+export type Json = string | number | boolean | null | { [key: string]: Json } | Json[];
+
+export type StartupStage = "idea" | "validation" | "mvp" | "early_revenue";
+export type ProblemUrgency = "critical" | "important" | "nice-to-have";
+export type ReportStatus = "generating" | "ready" | "failed";
+export type InvestorGrade = "A+" | "A" | "A-" | "B+" | "B" | "B-" | "C" | "D";
+export type UserPlan = "free" | "pro" | "scale";
+
+export interface Profile {
+  id: string;
+  email: string;
+  full_name: string | null;
+  avatar_url: string | null;
+  company_name: string | null;
+  role: string;
+  plan: UserPlan;
+  reports_used: number;
+  reports_limit: number;
+  onboarded: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Startup {
+  id: string;
+  user_id: string;
+  name: string;
+  tagline: string | null;
+  industry: string | null;
+  stage: StartupStage | null;
+  website: string | null;
+  logo_url: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QuestionnaireResponse {
+  id: string;
+  startup_id: string;
+  user_id: string;
+  // ... all 9 sections
+  current_section: number;
+  is_complete: boolean;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  // include all column fields from schema
+}
+
+export interface ValidationReport {
+  id: string;
+  startup_id: string;
+  user_id: string;
+  questionnaire_id: string | null;
+  composite_score: number | null;
+  score_problem: number | null;
+  score_market: number | null;
+  score_product: number | null;
+  score_team: number | null;
+  score_traction: number | null;
+  score_business_model: number | null;
+  investor_readiness_grade: InvestorGrade | null;
+  executive_summary: string | null;
+  startup_snapshot: Record<string, unknown> | null;
+  swot_strengths: string[] | null;
+  swot_weaknesses: string[] | null;
+  swot_opportunities: string[] | null;
+  swot_threats: string[] | null;
+  risks: Risk[] | null;
+  recommendations: Recommendation[] | null;
+  market_insights: MarketInsights | null;
+  version: number;
+  status: ReportStatus;
+  generation_error: string | null;
+  ai_model_used: string | null;
+  tokens_used: number | null;
+  processing_time_ms: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Risk {
+  title: string;
+  description: string;
+  severity: "high" | "medium" | "low";
+  mitigation: string;
+}
+
+export interface Recommendation {
+  title: string;
+  description: string;
+  impact: "high" | "medium" | "low";
+  effort: "high" | "medium" | "low";
+  timeframe: string;
+}
+
+export interface MarketInsights {
+  tam: string;
+  competition_level: "very_high" | "high" | "medium" | "low";
+  timing_score: number;
+  notes: string;
+}
+
+export interface Database {
+  public: {
+    Tables: {
+      profiles: { Row: Profile; Insert: Partial<Profile>; Update: Partial<Profile> };
+      startups: { Row: Startup; Insert: Partial<Startup>; Update: Partial<Startup> };
+      questionnaire_responses: { Row: QuestionnaireResponse; Insert: Partial<QuestionnaireResponse>; Update: Partial<QuestionnaireResponse> };
+      validation_reports: { Row: ValidationReport; Insert: Partial<ValidationReport>; Update: Partial<ValidationReport> };
+    };
+  };
+}
+
+
+2. AUTH SERVER FUNCTIONS
+
+src/lib/api/auth.functions.ts:
+
+typescriptimport { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import { getSupabaseServerClient } from "../supabase/server";
+import { getServerConfig } from "../config.server";
+import { createBrowserClient } from "@supabase/ssr";
+
+// Helper: get session from request cookies
+async function getSessionFromRequest() {
+  // In TanStack Start, cookies are available server-side via getWebRequest()
+  // Use Supabase SSR helpers to extract the session
+  const { getWebRequest } = await import("@tanstack/react-start/server");
+  const request = getWebRequest();
+  const cookieHeader = request?.headers.get("cookie") ?? "";
+  const config = getServerConfig();
+  
+  const { createServerClient } = await import("@supabase/ssr");
+  const supabase = createServerClient(config.supabaseUrl, config.supabaseAnonKey, {
+    cookies: {
+      getAll() {
+        return cookieHeader.split(";").map(c => {
+          const [name, ...rest] = c.trim().split("=");
+          return { name: name.trim(), value: rest.join("=") };
+        });
+      },
+      setAll() {},
+    },
+  });
+  const { data: { session } } = await supabase.auth.getSession();
+  return { session, supabase };
+}
+
+export const getSession = createServerFn({ method: "GET" })
+  .handler(async () => {
+    const { session } = await getSessionFromRequest();
+    return { session };
+  });
+
+export const signUp = createServerFn({ method: "POST" })
+  .inputValidator(z.object({
+    email: z.string().email(),
+    password: z.string().min(8),
+    full_name: z.string().min(2),
+  }))
+  .handler(async ({ data }) => {
+    const config = getServerConfig();
+    const { createServerClient } = await import("@supabase/ssr");
+    // Use anon client for auth operations
+    const supabase = createServerClient(config.supabaseUrl, config.supabaseAnonKey, {
+      cookies: { getAll: () => [], setAll: () => {} },
+    });
+    
+    const { data: authData, error } = await supabase.auth.signUp({
+      email: data.email,
+      password: data.password,
+      options: {
+        data: { full_name: data.full_name },
+        emailRedirectTo: `${process.env.SITE_URL ?? "http://localhost:3000"}/auth/verify`,
+      },
+    });
+    
+    if (error) throw new Error(error.message);
+    return { user: authData.user, needsVerification: !authData.session };
+  });
+
+export const signIn = createServerFn({ method: "POST" })
+  .inputValidator(z.object({
+    email: z.string().email(),
+    password: z.string().min(1),
+  }))
+  .handler(async ({ data }) => {
+    const config = getServerConfig();
+    const { createServerClient } = await import("@supabase/ssr");
+    const supabase = createServerClient(config.supabaseUrl, config.supabaseAnonKey, {
+      cookies: { getAll: () => [], setAll: () => {} },
+    });
+    
+    const { data: authData, error } = await supabase.auth.signInWithPassword({
+      email: data.email,
+      password: data.password,
+    });
+    
+    if (error) throw new Error(error.message);
+    return { session: authData.session, user: authData.user };
+  });
+
+export const signOut = createServerFn({ method: "POST" })
+  .handler(async () => {
+    const { session, supabase } = await getSessionFromRequest();
+    if (session) await supabase.auth.signOut();
+    return { success: true };
+  });
+
+export const getProfile = createServerFn({ method: "GET" })
+  .handler(async () => {
+    const { session } = await getSessionFromRequest();
+    if (!session) throw new Error("Unauthorized");
+    
+    const admin = getSupabaseServerClient();
+    const { data, error } = await admin
+      .from("profiles")
+      .select("*")
+      .eq("id", session.user.id)
+      .single();
+    
+    if (error) throw new Error(error.message);
+    return { profile: data };
+  });
+
+
+3. STARTUPS SERVER FUNCTIONS
+
+src/lib/api/startups.functions.ts:
+
+typescriptimport { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import { getSupabaseServerClient } from "../supabase/server";
+
+async function requireSession() {
+  const { getWebRequest } = await import("@tanstack/react-start/server");
+  const request = getWebRequest();
+  const cookieHeader = request?.headers.get("cookie") ?? "";
+  const { createServerClient } = await import("@supabase/ssr");
+  const config = (await import("../config.server")).getServerConfig();
+  const supabase = createServerClient(config.supabaseUrl, config.supabaseAnonKey, {
+    cookies: {
+      getAll: () => cookieHeader.split(";").map(c => {
+        const [name, ...rest] = c.trim().split("=");
+        return { name: name.trim(), value: rest.join("=") };
+      }),
+      setAll: () => {},
+    },
+  });
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) throw new Error("Unauthorized");
+  return session;
+}
+
+export const getStartups = createServerFn({ method: "GET" })
+  .handler(async () => {
+    const session = await requireSession();
+    const admin = getSupabaseServerClient();
+    
+    const { data, error } = await admin
+      .from("startups")
+      .select("*, questionnaire_responses(id, current_section, is_complete), validation_reports(id, composite_score, status, created_at)")
+      .eq("user_id", session.user.id)
+      .eq("is_active", true)
+      .order("created_at", { ascending: false });
+    
+    if (error) throw new Error(error.message);
+    return { startups: data };
+  });
+
+export const createStartup = createServerFn({ method: "POST" })
+  .inputValidator(z.object({
+    name: z.string().min(2).max(100),
+    tagline: z.string().max(200).optional(),
+    industry: z.string().optional(),
+    stage: z.enum(["idea", "validation", "mvp", "early_revenue"]).optional(),
+    website: z.string().url().optional().or(z.literal("")),
+  }))
+  .handler(async ({ data }) => {
+    const session = await requireSession();
+    const admin = getSupabaseServerClient();
+    
+    // Check plan limits
+    const { data: profile } = await admin
+      .from("profiles")
+      .select("plan, reports_used, reports_limit")
+      .eq("id", session.user.id)
+      .single();
+    
+    const { count } = await admin
+      .from("startups")
+      .select("*", { count: "exact", head: true })
+      .eq("user_id", session.user.id)
+      .eq("is_active", true);
+    
+    // Free plan: max 3 startups
+    const maxStartups = profile?.plan === "free" ? 3 : profile?.plan === "pro" ? 20 : 999;
+    if ((count ?? 0) >= maxStartups) {
+      throw new Error(`Plan limit reached. Upgrade to create more startups.`);
+    }
+    
+    const { data: startup, error } = await admin
+      .from("startups")
+      .insert({ ...data, user_id: session.user.id })
+      .select()
+      .single();
+    
+    if (error) throw new Error(error.message);
+    
+    // Auto-create empty questionnaire
+    await admin.from("questionnaire_responses").insert({
+      startup_id: startup.id,
+      user_id: session.user.id,
+      current_section: 1,
+    });
+    
+    return { startup };
+  });
+
+export const updateStartup = createServerFn({ method: "POST" })
+  .inputValidator(z.object({
+    id: z.string().uuid(),
+    name: z.string().min(2).max(100).optional(),
+    tagline: z.string().max(200).optional(),
+    industry: z.string().optional(),
+    stage: z.enum(["idea", "validation", "mvp", "early_revenue"]).optional(),
+    website: z.string().optional(),
+  }))
+  .handler(async ({ data }) => {
+    const session = await requireSession();
+    const admin = getSupabaseServerClient();
+    const { id, ...updates } = data;
+    
+    const { data: startup, error } = await admin
+      .from("startups")
+      .update({ ...updates, updated_at: new Date().toISOString() })
+      .eq("id", id)
+      .eq("user_id", session.user.id)
+      .select()
+      .single();
+    
+    if (error) throw new Error(error.message);
+    return { startup };
+  });
+
+export const deleteStartup = createServerFn({ method: "POST" })
+  .inputValidator(z.object({ id: z.string().uuid() }))
+  .handler(async ({ data }) => {
+    const session = await requireSession();
+    const admin = getSupabaseServerClient();
+    
+    // Soft delete
+    const { error } = await admin
+      .from("startups")
+      .update({ is_active: false, updated_at: new Date().toISOString() })
+      .eq("id", data.id)
+      .eq("user_id", session.user.id);
+    
+    if (error) throw new Error(error.message);
+    return { success: true };
+  });
+
+
+4. QUESTIONNAIRE SERVER FUNCTIONS
+
+src/lib/api/questionnaire.functions.ts:
+
+typescriptimport { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import { getSupabaseServerClient } from "../supabase/server";
+
+// Reuse requireSession from above (or extract to shared util)
+async function requireSession() { /* same as above */ }
+
+const sectionSchemas = {
+  1: z.object({
+    problem_statement: z.string().min(20),
+    problem_target_audience: z.string().min(10),
+    problem_urgency: z.enum(["critical", "important", "nice-to-have"]),
+    problem_evidence: z.string().optional(),
+  }),
+  2: z.object({
+    solution_description: z.string().min(20),
+    solution_unique_value: z.string().min(10),
+    solution_how_it_works: z.string().min(20),
+    solution_unfair_advantage: z.string().optional(),
+  }),
+  3: z.object({
+    market_tam_size: z.string().min(1),
+    market_sam_size: z.string().optional(),
+    market_som_size: z.string().optional(),
+    market_growth_rate: z.string().optional(),
+    market_timing_why_now: z.string().optional(),
+  }),
+  4: z.object({
+    icp_description: z.string().min(10),
+    customer_segments: z.string().optional(),
+    customer_interviews_done: z.number().int().min(0),
+    customer_evidence: z.string().optional(),
+    customer_pain_intensity: z.string().optional(),
+  }),
+  5: z.object({
+    business_model: z.string().min(5),
+    pricing_model: z.string().optional(),
+    price_point: z.string().optional(),
+    revenue_current: z.string().optional(),
+    unit_economics: z.string().optional(),
+  }),
+  6: z.object({
+    main_competitors: z.string().min(5),
+    competitive_advantages: z.string().min(10),
+    market_differentiation: z.string().optional(),
+    defensibility_moat: z.string().optional(),
+  }),
+  7: z.object({
+    founders_description: z.string().min(10),
+    team_size: z.number().int().min(1),
+    relevant_experience: z.string().optional(),
+    advisors: z.string().optional(),
+    team_gaps: z.string().optional(),
+  }),
+  8: z.object({
+    current_users: z.number().int().min(0),
+    revenue_monthly: z.string().optional(),
+    growth_rate: z.string().optional(),
+    key_milestones: z.string().optional(),
+    notable_customers: z.string().optional(),
+  }),
+  9: z.object({
+    funding_raised: z.string().optional(),
+    current_investors: z.string().optional(),
+    funding_seeking: z.string().optional(),
+    use_of_funds: z.string().optional(),
+    runway_months: z.number().int().optional(),
+  }),
+};
+
+export const saveQuestionnaireSection = createServerFn({ method: "POST" })
+  .inputValidator(z.object({
+    startup_id: z.string().uuid(),
+    section: z.number().int().min(1).max(9),
+    data: z.record(z.unknown()),
+    is_final: z.boolean().default(false),
+  }))
+  .handler(async ({ data: payload }) => {
+    const session = await requireSession();
+    const admin = getSupabaseServerClient();
+    
+    // Validate section data
+    const sectionSchema = sectionSchemas[payload.section as keyof typeof sectionSchemas];
+    const validated = sectionSchema.safeParse(payload.data);
+    if (!validated.success) throw new Error(`Validation error: ${validated.error.message}`);
+    
+    const updateData: Record<string, unknown> = {
+      ...validated.data,
+      current_section: payload.is_final ? 9 : Math.max(payload.section, 1),
+      updated_at: new Date().toISOString(),
+    };
+    
+    if (payload.is_final && payload.section === 9) {
+      updateData.is_complete = true;
+      updateData.completed_at = new Date().toISOString();
+    }
+    
+    const { data: response, error } = await admin
+      .from("questionnaire_responses")
+      .update(updateData)
+      .eq("startup_id", payload.startup_id)
+      .eq("user_id", session.user.id)
+      .select()
+      .single();
+    
+    if (error) throw new Error(error.message);
+    return { response };
+  });
+
+export const getQuestionnaire = createServerFn({ method: "GET" })
+  .inputValidator(z.object({ startup_id: z.string().uuid() }))
+  .handler(async ({ data }) => {
+    const session = await requireSession();
+    const admin = getSupabaseServerClient();
+    
+    const { data: response, error } = await admin
+      .from("questionnaire_responses")
+      .select("*")
+      .eq("startup_id", data.startup_id)
+      .eq("user_id", session.user.id)
+      .single();
+    
+    if (error) throw new Error(error.message);
+    return { response };
+  });
+
+
+5. AI VALIDATION ENGINE
+
+src/lib/ai/validate.ts — This runs inside a createServerFn handler:
+
+typescriptimport type { QuestionnaireResponse, ValidationReport } from "../supabase/types";
+
+const GROQ_BASE = "https://api.groq.com/openai/v1";
+
+interface AIValidationResult {
+  composite_score: number;
+  score_problem: number;
+  score_market: number;
+  score_product: number;
+  score_team: number;
+  score_traction: number;
+  score_business_model: number;
+  investor_readiness_grade: string;
+  executive_summary: string;
+  startup_snapshot: Record<string, unknown>;
+  swot_strengths: string[];
+  swot_weaknesses: string[];
+  swot_opportunities: string[];
+  swot_threats: string[];
+  risks: Array<{ title: string; description: string; severity: string; mitigation: string }>;
+  recommendations: Array<{ title: string; description: string; impact: string; effort: string; timeframe: string }>;
+  market_insights: { tam: string; competition_level: string; timing_score: number; notes: string };
+  tokens_used: number;
+}
+
+function buildValidationPrompt(q: Partial<QuestionnaireResponse>, startupName: string): string {
+  return `You are LENWORD's AI startup validation engine. You are a brutally honest, expert-level startup advisor with deep knowledge of YC startups, venture capital, and product-market fit.
+
+STARTUP BEING EVALUATED: ${startupName}
+
+=== QUESTIONNAIRE RESPONSES ===
+
+PROBLEM:
+- Statement: ${q.problem_statement ?? "Not provided"}
+- Target Audience: ${q.problem_target_audience ?? "Not provided"}
+- Urgency Level: ${q.problem_urgency ?? "Not provided"}
+- Evidence: ${q.problem_evidence ?? "Not provided"}
+
+SOLUTION:
+- Description: ${q.solution_description ?? "Not provided"}
+- Unique Value: ${q.solution_unique_value ?? "Not provided"}
+- How It Works: ${q.solution_how_it_works ?? "Not provided"}
+- Unfair Advantage: ${q.solution_unfair_advantage ?? "Not provided"}
+
+MARKET:
+- TAM: ${q.market_tam_size ?? "Not provided"}
+- SAM: ${q.market_sam_size ?? "Not provided"}
+- SOM: ${q.market_som_size ?? "Not provided"}
+- Growth Rate: ${q.market_growth_rate ?? "Not provided"}
+- Why Now: ${q.market_timing_why_now ?? "Not provided"}
+
+CUSTOMERS:
+- ICP: ${q.icp_description ?? "Not provided"}
+- Segments: ${q.customer_segments ?? "Not provided"}
+- Interviews Done: ${q.customer_interviews_done ?? 0}
+- Evidence: ${q.customer_evidence ?? "Not provided"}
+- Pain Intensity: ${q.customer_pain_intensity ?? "Not provided"}
+
+REVENUE:
+- Model: ${q.business_model ?? "Not provided"}
+- Pricing: ${q.pricing_model ?? "Not provided"}
+- Price Point: ${q.price_point ?? "Not provided"}
+- Current Revenue: ${q.revenue_current ?? "Not provided"}
+- Unit Economics: ${q.unit_economics ?? "Not provided"}
+
+COMPETITION:
+- Competitors: ${q.main_competitors ?? "Not provided"}
+- Advantages: ${q.competitive_advantages ?? "Not provided"}
+- Differentiation: ${q.market_differentiation ?? "Not provided"}
+- Moat: ${q.defensibility_moat ?? "Not provided"}
+
+TEAM:
+- Description: ${q.founders_description ?? "Not provided"}
+- Team Size: ${q.team_size ?? 1}
+- Experience: ${q.relevant_experience ?? "Not provided"}
+- Advisors: ${q.advisors ?? "Not provided"}
+- Gaps: ${q.team_gaps ?? "Not provided"}
+
+TRACTION:
+- Users: ${q.current_users ?? 0}
+- Monthly Revenue: ${q.revenue_monthly ?? "Not provided"}
+- Growth Rate: ${q.growth_rate ?? "Not provided"}
+- Milestones: ${q.key_milestones ?? "Not provided"}
+- Notable Customers: ${q.notable_customers ?? "Not provided"}
+
+FUNDING:
+- Raised: ${q.funding_raised ?? "Not provided"}
+- Investors: ${q.current_investors ?? "Not provided"}
+- Seeking: ${q.funding_seeking ?? "Not provided"}
+- Use of Funds: ${q.use_of_funds ?? "Not provided"}
+- Runway: ${q.runway_months ? `${q.runway_months} months` : "Not provided"}
+
+=== SCORING RUBRIC ===
+Score each dimension 0-100 using this rubric:
+- 90-100: World-class, venture-backable
+- 75-89: Strong, above average
+- 60-74: Average, needs improvement
+- 40-59: Weak, significant gaps
+- 0-39: Critical issues
+
+Investor Readiness Grade: A+ (90+), A (85+), A- (80+), B+ (75+), B (70+), B- (65+), C (50+), D (<50)
+
+=== INSTRUCTIONS ===
+Respond ONLY with a valid JSON object. No markdown, no explanation, no text outside the JSON.
+
+JSON structure:
+{
+  "composite_score": <integer 0-100, weighted average>,
+  "score_problem": <integer 0-100>,
+  "score_market": <integer 0-100>,
+  "score_product": <integer 0-100>,
+  "score_team": <integer 0-100>,
+  "score_traction": <integer 0-100>,
+  "score_business_model": <integer 0-100>,
+  "investor_readiness_grade": <"A+"|"A"|"A-"|"B+"|"B"|"B-"|"C"|"D">,
+  "executive_summary": "<3-4 sentences, honest assessment>",
+  "startup_snapshot": {
+    "name": "${startupName}",
+    "one_liner": "<best version of their value prop>",
+    "stage": "<inferred stage>",
+    "market_size": "<TAM estimate>",
+    "team_size": ${q.team_size ?? 1},
+    "traction_signal": "<strongest traction evidence>",
+    "biggest_strength": "<top strength>",
+    "biggest_risk": "<top risk>"
+  },
+  "swot_strengths": ["<strength 1>", "<strength 2>", "<strength 3>"],
+  "swot_weaknesses": ["<weakness 1>", "<weakness 2>", "<weakness 3>"],
+  "swot_opportunities": ["<opportunity 1>", "<opportunity 2>", "<opportunity 3>"],
+  "swot_threats": ["<threat 1>", "<threat 2>", "<threat 3>"],
+  "risks": [
+    {
+      "title": "<risk name>",
+      "description": "<detailed explanation>",
+      "severity": "<high|medium|low>",
+      "mitigation": "<specific action to reduce risk>"
+    }
+  ],
+  "recommendations": [
+    {
+      "title": "<action title>",
+      "description": "<specific, actionable advice>",
+      "impact": "<high|medium|low>",
+      "effort": "<high|medium|low>",
+      "timeframe": "<e.g. 'Next 2 weeks'>"
+    }
+  ],
+  "market_insights": {
+    "tam": "<TAM assessment>",
+    "competition_level": "<very_high|high|medium|low>",
+    "timing_score": <integer 0-100>,
+    "notes": "<2-3 sentences on market dynamics>"
+  }
+}
+
+Be specific, not generic. Reference the actual answers. Be honest about weaknesses.`;
+}
+
+export async function runAIValidation(
+  questionnaire: Partial<QuestionnaireResponse>,
+  startupName: string,
+  groqApiKey: string
+): Promise<AIValidationResult> {
+  const startTime = Date.now();
+  const prompt = buildValidationPrompt(questionnaire, startupName);
+  
+  const response = await fetch(`${GROQ_BASE}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${groqApiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: "llama-3.1-70b-versatile",   // or "llama-3.3-70b-versatile"
+      messages: [
+        {
+          role: "system",
+          content: "You are a startup validation AI. You ONLY output valid JSON. Never explain, never use markdown."
+        },
+        { role: "user", content: prompt }
+      ],
+      temperature: 0.3,
+      max_tokens: 3000,
+      response_format: { type: "json_object" },
+    }),
+  });
+  
+  if (!response.ok) {
+    const err = await response.text();
+    throw new Error(`Groq API error: ${err}`);
+  }
+  
+  const result = await response.json();
+  const content = result.choices[0]?.message?.content;
+  
+  if (!content) throw new Error("Empty response from AI");
+  
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    throw new Error("Failed to parse AI response as JSON");
+  }
+  
+  return {
+    ...(parsed as AIValidationResult),
+    tokens_used: result.usage?.total_tokens ?? 0,
+  };
+}
+
+
+6. REPORTS SERVER FUNCTIONS
+
+src/lib/api/reports.functions.ts:
+
+typescriptimport { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import { getSupabaseServerClient } from "../supabase/server";
+import { runAIValidation } from "../ai/validate";
+import { getServerConfig } from "../config.server";
+
+async function requireSession() { /* same helper */ }
+
+export const generateReport = createServerFn({ method: "POST" })
+  .inputValidator(z.object({ startup_id: z.string().uuid() }))
+  .handler(async ({ data }) => {
+    const session = await requireSession();
+    const admin = getSupabaseServerClient();
+    const config = getServerConfig();
+    
+    // 1. Fetch startup
+    const { data: startup, error: startupError } = await admin
+      .from("startups")
+      .select("*")
+      .eq("id", data.startup_id)
+      .eq("user_id", session.user.id)
+      .single();
+    if (startupError || !startup) throw new Error("Startup not found");
+    
+    // 2. Fetch questionnaire
+    const { data: questionnaire, error: qError } = await admin
+      .from("questionnaire_responses")
+      .select("*")
+      .eq("startup_id", data.startup_id)
+      .eq("user_id", session.user.id)
+      .single();
+    if (qError || !questionnaire) throw new Error("Questionnaire not found");
+    if (!questionnaire.is_complete) throw new Error("Complete all 9 questionnaire sections first");
+    
+    // 3. Check plan limits
+    const { data: profile } = await admin
+      .from("profiles")
+      .select("plan, reports_used, reports_limit")
+      .eq("id", session.user.id)
+      .single();
+    
+    if (profile && profile.reports_limit !== -1 && profile.reports_used >= profile.reports_limit) {
+      throw new Error("Report limit reached. Please upgrade your plan.");
+    }
+    
+    // 4. Create report record in 'generating' state
+    const { data: report, error: reportError } = await admin
+      .from("validation_reports")
+      .insert({
+        startup_id: data.startup_id,
+        user_id: session.user.id,
+        questionnaire_id: questionnaire.id,
+        status: "generating",
+      })
+      .select()
+      .single();
+    if (reportError) throw new Error(reportError.message);
+    
+    const startTime = Date.now();
+    
+    try {
+      // 5. Run AI validation
+      const aiResult = await runAIValidation(questionnaire, startup.name, config.groqApiKey);
+      
+      // 6. Update report with results
+      const { data: updatedReport, error: updateError } = await admin
+        .from("validation_reports")
+        .update({
+          status: "ready",
+          composite_score: aiResult.composite_score,
+          score_problem: aiResult.score_problem,
+          score_market: aiResult.score_market,
+          score_product: aiResult.score_product,
+          score_team: aiResult.score_team,
+          score_traction: aiResult.score_traction,
+          score_business_model: aiResult.score_business_model,
+          investor_readiness_grade: aiResult.investor_readiness_grade,
+          executive_summary: aiResult.executive_summary,
+          startup_snapshot: aiResult.startup_snapshot,
+          swot_strengths: aiResult.swot_strengths,
+          swot_weaknesses: aiResult.swot_weaknesses,
+          swot_opportunities: aiResult.swot_opportunities,
+          swot_threats: aiResult.swot_threats,
+          risks: aiResult.risks,
+          recommendations: aiResult.recommendations,
+          market_insights: aiResult.market_insights,
+          ai_model_used: "llama-3.1-70b-versatile",
+          tokens_used: aiResult.tokens_used,
+          processing_time_ms: Date.now() - startTime,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", report.id)
+        .select()
+        .single();
+      
+      if (updateError) throw new Error(updateError.message);
+      
+      // 7. Increment reports_used on profile
+      await admin
+        .from("profiles")
+        .update({ reports_used: (profile?.reports_used ?? 0) + 1 })
+        .eq("id", session.user.id);
+      
+      return { report: updatedReport, reportId: report.id };
+      
+    } catch (aiError: unknown) {
+      // Mark as failed
+      await admin
+        .from("validation_reports")
+        .update({
+          status: "failed",
+          generation_error: aiError instanceof Error ? aiError.message : "Unknown error",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", report.id);
+      
+      throw aiError;
+    }
+  });
+
+export const getReports = createServerFn({ method: "GET" })
+  .handler(async () => {
+    const session = await requireSession();
+    const admin = getSupabaseServerClient();
+    
+    const { data, error } = await admin
+      .from("validation_reports")
+      .select("*, startups(name, industry, stage)")
+      .eq("user_id", session.user.id)
+      .order("created_at", { ascending: false })
+      .limit(50);
+    
+    if (error) throw new Error(error.message);
+    return { reports: data };
+  });
+
+export const getReport = createServerFn({ method: "GET" })
+  .inputValidator(z.object({ id: z.string().uuid() }))
+  .handler(async ({ data }) => {
+    const session = await requireSession();
+    const admin = getSupabaseServerClient();
+    
+    const { data: report, error } = await admin
+      .from("validation_reports")
+      .select("*, startups(name, industry, stage, tagline)")
+      .eq("id", data.id)
+      .eq("user_id", session.user.id)
+      .single();
+    
+    if (error) throw new Error(error.message);
+    return { report };
+  });
+
+export const getDashboardStats = createServerFn({ method: "GET" })
+  .handler(async () => {
+    const session = await requireSession();
+    const admin = getSupabaseServerClient();
+    
+    // Latest report
+    const { data: latestReport } = await admin
+      .from("validation_reports")
+      .select("composite_score, investor_readiness_grade, created_at, startups(name)")
+      .eq("user_id", session.user.id)
+      .eq("status", "ready")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .single();
+    
+    // All reports for chart
+    const { data: reportsHistory } = await admin
+      .from("validation_reports")
+      .select("composite_score, created_at")
+      .eq("user_id", session.user.id)
+      .eq("status", "ready")
+      .order("created_at", { ascending: true })
+      .limit(20);
+    
+    // Count
+    const { count: totalReports } = await admin
+      .from("validation_reports")
+      .select("*", { count: "exact", head: true })
+      .eq("user_id", session.user.id);
+    
+    const { count: totalStartups } = await admin
+      .from("startups")
+      .select("*", { count: "exact", head: true })
+      .eq("user_id", session.user.id)
+      .eq("is_active", true);
+    
+    return {
+      latestReport,
+      reportsHistory: reportsHistory ?? [],
+      totalReports: totalReports ?? 0,
+      totalStartups: totalStartups ?? 0,
+    };
+  });
+
+
+7. REACT HOOKS
+
+src/hooks/use-auth.ts:
+
+typescriptimport { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { getSession, signIn, signUp, signOut, getProfile } from "@/lib/api/auth.functions";
+import { useNavigate } from "@tanstack/react-router";
+
+export function useSession() {
+  return useQuery({
+    queryKey: ["session"],
+    queryFn: () => getSession(),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+}
+
+export function useProfile() {
+  const { data: sessionData } = useSession();
+  return useQuery({
+    queryKey: ["profile"],
+    queryFn: () => getProfile(),
+    enabled: !!sessionData?.session,
+    staleTime: 10 * 60 * 1000,
+  });
+}
+
+export function useSignIn() {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  return useMutation({
+    mutationFn: (data: { email: string; password: string }) => signIn({ data }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["session"] });
+      queryClient.invalidateQueries({ queryKey: ["profile"] });
+      navigate({ to: "/app/dashboard" });
+    },
+  });
+}
+
+export function useSignUp() {
+  const navigate = useNavigate();
+  return useMutation({
+    mutationFn: (data: { email: string; password: string; full_name: string }) => signUp({ data }),
+    onSuccess: (result) => {
+      if (result.needsVerification) navigate({ to: "/auth/verify" });
+      else navigate({ to: "/app/dashboard" });
+    },
+  });
+}
+
+export function useSignOut() {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  return useMutation({
+    mutationFn: () => signOut(),
+    onSuccess: () => {
+      queryClient.clear();
+      navigate({ to: "/auth/login" });
+    },
+  });
+}
+
+src/hooks/use-reports.ts:
+
+typescriptimport { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { getReports, getReport, generateReport, getDashboardStats } from "@/lib/api/reports.functions";
+import { toast } from "sonner";
+
+export function useReports() {
+  return useQuery({
+    queryKey: ["reports"],
+    queryFn: () => getReports(),
+    staleTime: 2 * 60 * 1000,
+  });
+}
+
+export function useReport(id: string) {
+  return useQuery({
+    queryKey: ["report", id],
+    queryFn: () => getReport({ data: { id } }),
+    enabled: !!id,
+  });
+}
+
+export function useDashboardStats() {
+  return useQuery({
+    queryKey: ["dashboard-stats"],
+    queryFn: () => getDashboardStats(),
+    staleTime: 2 * 60 * 1000,
+  });
+}
+
+export function useGenerateReport() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (startup_id: string) => generateReport({ data: { startup_id } }),
+    onMutate: () => toast.loading("Generating AI validation report... (~30s)"),
+    onSuccess: (data) => {
+      toast.dismiss();
+      toast.success("Validation report ready!");
+      queryClient.invalidateQueries({ queryKey: ["reports"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
+      return data;
+    },
+    onError: (err: Error) => {
+      toast.dismiss();
+      toast.error(err.message);
+    },
+  });
+}
+
+src/hooks/use-startups.ts:
+
+typescriptimport { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { getStartups, createStartup, updateStartup, deleteStartup } from "@/lib/api/startups.functions";
+import { toast } from "sonner";
+
+export function useStartups() {
+  return useQuery({
+    queryKey: ["startups"],
+    queryFn: () => getStartups(),
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+export function useCreateStartup() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: Parameters<typeof createStartup>[0]["data"]) => createStartup({ data }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["startups"] });
+      toast.success("Startup created!");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useDeleteStartup() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => deleteStartup({ data: { id } }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["startups"] });
+      toast.success("Startup deleted");
+    },
+  });
+}
+
+src/hooks/use-questionnaire.ts:
+
+typescriptimport { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { getQuestionnaire, saveQuestionnaireSection } from "@/lib/api/questionnaire.functions";
+import { toast } from "sonner";
+
+export function useQuestionnaire(startup_id: string) {
+  return useQuery({
+    queryKey: ["questionnaire", startup_id],
+    queryFn: () => getQuestionnaire({ data: { startup_id } }),
+    enabled: !!startup_id,
+    staleTime: 30 * 1000,
+  });
+}
+
+export function useSaveSection() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: Parameters<typeof saveQuestionnaireSection>[0]["data"]) =>
+      saveQuestionnaireSection({ data: payload }),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["questionnaire", variables.startup_id] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+
+8. NEW ROUTE: AUTH LAYOUT + LOGIN + SIGNUP
+
+src/routes/auth.tsx — Auth layout (no sidebar):
+
+tsximport { createFileRoute, Outlet, Link } from "@tanstack/react-router";
+import { Sparkles } from "lucide-react";
+import { AuroraBackground } from "@/components/AuroraBackground";
+
+export const Route = createFileRoute("/auth")({
+  component: AuthLayout,
+});
+
+function AuthLayout() {
+  return (
+    <div className="min-h-screen flex items-center justify-center relative overflow-hidden">
+      <AuroraBackground />
+      <div className="relative z-10 w-full max-w-md px-6">
+        <div className="flex justify-center mb-8">
+          <Link to="/" className="flex items-center gap-2">
+            <div className="h-9 w-9 rounded-xl flex items-center justify-center text-white" style={{ background: "var(--gradient-primary)" }}>
+              <Sparkles className="h-5 w-5" />
+            </div>
+            <span className="text-lg font-semibold">LENWORD</span>
+          </Link>
+        </div>
+        <Outlet />
+      </div>
+    </div>
+  );
+}
+
+src/routes/auth.login.tsx — Login page:
+
+tsximport { createFileRoute, Link } from "@tanstack/react-router";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { motion } from "framer-motion";
+import { Loader2 } from "lucide-react";
+import { useSignIn } from "@/hooks/use-auth";
+
+export const Route = createFileRoute("/auth/login")({
+  head: () => ({ meta: [{ title: "Sign in — LENWORD Validate" }] }),
+  component: LoginPage,
+});
+
+const schema = z.object({
+  email: z.string().email("Enter a valid email"),
+  password: z.string().min(8, "Password must be at least 8 characters"),
+});
+
+function LoginPage() {
+  const signIn = useSignIn();
+  const { register, handleSubmit, formState: { errors } } = useForm({
+    resolver: zodResolver(schema),
+  });
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.5 }}
+      className="glass-strong rounded-3xl p-8"
+    >
+      <h1 className="text-2xl font-semibold tracking-tight">Welcome back</h1>
+      <p className="mt-1 text-sm text-muted-foreground">Sign in to your LENWORD account</p>
+
+      <form onSubmit={handleSubmit((data) => signIn.mutate(data))} className="mt-6 space-y-4">
+        <div>
+          <label className="text-sm font-medium">Email</label>
+          <input
+            {...register("email")}
+            type="email"
+            placeholder="you@startup.com"
+            className="mt-1.5 w-full rounded-xl border border-border bg-input px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary/50 transition"
+          />
+          {errors.email && <p className="mt-1 text-xs text-destructive">{errors.email.message}</p>}
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between">
+            <label className="text-sm font-medium">Password</label>
+            <a href="#" className="text-xs text-primary hover:underline">Forgot password?</a>
+          </div>
+          <input
+            {...register("password")}
+            type="password"
+            placeholder="••••••••"
+            className="mt-1.5 w-full rounded-xl border border-border bg-input px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary/50 transition"
+          />
+          {errors.password && <p className="mt-1 text-xs text-destructive">{errors.password.message}</p>}
+        </div>
+
+        {signIn.error && (
+          <div className="rounded-xl bg-destructive/10 border border-destructive/30 px-4 py-2.5 text-sm text-destructive">
+            {signIn.error.message}
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={signIn.isPending}
+          className="w-full btn-primary rounded-xl px-4 py-3 text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-60"
+        >
+          {signIn.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
+          Sign in
+        </button>
+      </form>
+
+      <p className="mt-5 text-center text-sm text-muted-foreground">
+        Don't have an account?{" "}
+        <Link to="/auth/signup" className="text-primary hover:underline font-medium">
+          Create one free
+        </Link>
+      </p>
+    </motion.div>
+  );
+}
+
+src/routes/auth.signup.tsx — Signup page:
+
+tsximport { createFileRoute, Link } from "@tanstack/react-router";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { motion } from "framer-motion";
+import { Loader2, CheckCircle2 } from "lucide-react";
+import { useSignUp } from "@/hooks/use-auth";
+
+export const Route = createFileRoute("/auth/signup")({
+  head: () => ({ meta: [{ title: "Create account — LENWORD Validate" }] }),
+  component: SignupPage,
+});
+
+const schema = z.object({
+  full_name: z.string().min(2, "Enter your full name"),
+  email: z.string().email("Enter a valid email"),
+  password: z.string().min(8, "At least 8 characters"),
+});
+
+function SignupPage() {
+  const signUp = useSignUp();
+  const { register, handleSubmit, formState: { errors } } = useForm({
+    resolver: zodResolver(schema),
+  });
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.5 }}
+      className="glass-strong rounded-3xl p-8"
+    >
+      <h1 className="text-2xl font-semibold tracking-tight">Start validating for free</h1>
+      <p className="mt-1 text-sm text-muted-foreground">No credit card required. First report is free.</p>
+
+      <div className="mt-4 grid grid-cols-3 gap-2 text-xs text-muted-foreground">
+        {["1 free report", "AI validation", "Investor scorecard"].map((f) => (
+          <div key={f} className="flex items-center gap-1.5">
+            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+            {f}
+          </div>
+        ))}
+      </div>
+
+      <form onSubmit={handleSubmit((data) => signUp.mutate(data))} className="mt-6 space-y-4">
+        <div>
+          <label className="text-sm font-medium">Full name</label>
+          <input
+            {...register("full_name")}
+            placeholder="Jane Founder"
+            className="mt-1.5 w-full rounded-xl border border-border bg-input px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/40 transition"
+          />
+          {errors.full_name && <p className="mt-1 text-xs text-destructive">{errors.full_name.message}</p>}
+        </div>
+
+        <div>
+          <label className="text-sm font-medium">Email</label>
+          <input
+            {...register("email")}
+            type="email"
+            placeholder="you@startup.com"
+            className="mt-1.5 w-full rounded-xl border border-border bg-input px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/40 transition"
+          />
+          {errors.email && <p className="mt-1 text-xs text-destructive">{errors.email.message}</p>}
+        </div>
+
+        <div>
+          <label className="text-sm font-medium">Password</label>
+          <input
+            {...register("password")}
+            type="password"
+            placeholder="At least 8 characters"
+            className="mt-1.5 w-full rounded-xl border border-border bg-input px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/40 transition"
+          />
+          {errors.password && <p className="mt-1 text-xs text-destructive">{errors.password.message}</p>}
+        </div>
+
+        {signUp.error && (
+          <div className="rounded-xl bg-destructive/10 border border-destructive/30 px-4 py-2.5 text-sm text-destructive">
+            {signUp.error.message}
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={signUp.isPending}
+          className="w-full btn-primary rounded-xl px-4 py-3 text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-60"
+        >
+          {signUp.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
+          Create free account
+        </button>
+      </form>
+
+      <p className="mt-5 text-center text-xs text-muted-foreground">
+        By signing up you agree to our{" "}
+        <a href="#" className="underline hover:text-foreground">Terms</a> and{" "}
+        <a href="#" className="underline hover:text-foreground">Privacy Policy</a>.
+      </p>
+
+      <p className="mt-3 text-center text-sm text-muted-foreground">
+        Already have an account?{" "}
+        <Link to="/auth/login" className="text-primary hover:underline font-medium">Sign in</Link>
+      </p>
+    </motion.div>
+  );
+}
+
+src/routes/auth.verify.tsx — Email verification prompt:
+
+tsximport { createFileRoute } from "@tanstack/react-router";
+import { motion } from "framer-motion";
+import { Mail } from "lucide-react";
+
+export const Route = createFileRoute("/auth/verify")({
+  component: VerifyPage,
+});
+
+function VerifyPage() {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="glass-strong rounded-3xl p-8 text-center"
+    >
+      <div className="mx-auto h-16 w-16 rounded-2xl flex items-center justify-center" style={{ background: "var(--gradient-primary)" }}>
+        <Mail className="h-8 w-8 text-white" />
+      </div>
+      <h1 className="mt-4 text-2xl font-semibold">Check your inbox</h1>
+      <p className="mt-2 text-sm text-muted-foreground max-w-xs mx-auto">
+        We sent a verification link to your email. Click it to activate your account.
+      </p>
+      <p className="mt-4 text-xs text-muted-foreground">Didn't get it? Check your spam folder.</p>
+    </motion.div>
+  );
+}
+
+
+9. NEW ROUTE: VALIDATE (Startup Selection + Creation)
+
+src/routes/app.validate.tsx — /app/validate — Choose or create a startup to validate:
+
+tsximport { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { motion } from "framer-motion";
+import { Plus, Rocket, ChevronRight, Loader2, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { useStartups, useCreateStartup, useDeleteStartup } from "@/hooks/use-startups";
+import type { Startup } from "@/lib/supabase/types";
+
+export const Route = createFileRoute("/app/validate")({
+  head: () => ({ meta: [{ title: "Validate — LENWORD" }] }),
+  component: ValidatePage,
+});
+
+const createSchema = z.object({
+  name: z.string().min(2, "At least 2 characters").max(100),
+  tagline: z.string().max(200).optional(),
+  industry: z.string().optional(),
+  stage: z.enum(["idea", "validation", "mvp", "early_revenue"]).optional(),
+});
+
+const INDUSTRIES = ["SaaS / Software", "Fintech", "HealthTech", "EdTech", "eCommerce", "Marketplace", "AI / ML", "Developer Tools", "B2B Services", "Consumer", "Other"];
+const STAGES = [
+  { value: "idea", label: "Idea stage" },
+  { value: "validation", label: "Validation stage" },
+  { value: "mvp", label: "MVP stage" },
+  { value: "early_revenue", label: "Early revenue" },
+];
+
+function ValidatePage() {
+  const navigate = useNavigate();
+  const { data, isLoading } = useStartups();
+  const createStartup = useCreateStartup();
+  const deleteStartup = useDeleteStartup();
+  const [showCreate, setShowCreate] = useState(false);
+  
+  const { register, handleSubmit, reset, formState: { errors } } = useForm({
+    resolver: zodResolver(createSchema),
+  });
+
+  const startups: Startup[] = data?.startups ?? [];
+
+  const handleCreate = handleSubmit(async (formData) => {
+    const result = await createStartup.mutateAsync(formData);
+    if (result?.startup) {
+      reset();
+      setShowCreate(false);
+      navigate({ to: "/app/validate/$startupId", params: { startupId: result.startup.id } });
+    }
+  });
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-8">
+      <div>
+        <div className="text-xs text-primary uppercase tracking-[0.2em]">Step 1 of 2</div>
+        <h1 className="mt-2 text-4xl font-semibold tracking-tight" style={{ fontFamily: "var(--font-display)" }}>
+          Which startup are you <span className="gradient-text italic">validating?</span>
+        </h1>
+        <p className="mt-1 text-sm text-muted-foreground">Select an existing startup or create a new one to begin.</p>
+      </div>
+
+      {isLoading ? (
+        <div className="flex items-center justify-center py-16">
+          <Loader2 className="h-6 w-6 animate-spin text-primary" />
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Existing startups */}
+          {startups.map((s) => (
+            <motion.button
+              key={s.id}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              onClick={() => navigate({ to: "/app/validate/$startupId", params: { startupId: s.id } })}
+              className="group glass-card rounded-2xl p-5 text-left relative hover:-translate-y-1 transition-all"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="h-12 w-12 rounded-xl flex items-center justify-center text-white text-lg font-bold shrink-0" style={{ background: "var(--gradient-primary)" }}>
+                  {s.name[0].toUpperCase()}
+                </div>
+                <button
+                  onClick={(e) => { e.stopPropagation(); deleteStartup.mutate(s.id); }}
+                  className="opacity-0 group-hover:opacity-100 transition h-8 w-8 rounded-lg hover:bg-destructive/20 flex items-center justify-center"
+                >
+                  <Trash2 className="h-4 w-4 text-destructive" />
+                </button>
+              </div>
+              <h3 className="mt-3 font-semibold">{s.name}</h3>
+              {s.tagline && <p className="mt-0.5 text-xs text-muted-foreground line-clamp-2">{s.tagline}</p>}
+              <div className="mt-3 flex items-center gap-2">
+                {s.industry && <span className="text-[10px] px-2 py-0.5 rounded-full bg-primary/10 text-primary">{s.industry}</span>}
+                {s.stage && <span className="text-[10px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground capitalize">{s.stage.replace("_", " ")}</span>}
+              </div>
+              <div className="absolute right-4 bottom-4 opacity-0 group-hover:opacity-100 transition">
+                <ChevronRight className="h-5 w-5 text-primary" />
+              </div>
+            </motion.button>
+          ))}
+
+          {/* Create new */}
+          {!showCreate ? (
+            <motion.button
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              onClick={() => setShowCreate(true)}
+              className="glass rounded-2xl p-5 border-2 border-dashed border-primary/30 hover:border-primary/60 flex flex-col items-center justify-center gap-3 min-h-[160px] transition-all hover:-translate-y-1 group"
+            >
+              <div className="h-12 w-12 rounded-xl bg-primary/10 group-hover:bg-primary/20 flex items-center justify-center transition">
+                <Plus className="h-6 w-6 text-primary" />
+              </div>
+              <div className="text-center">
+                <div className="font-medium">New startup</div>
+                <div className="text-xs text-muted-foreground mt-0.5">Add a startup to validate</div>
+              </div>
+            </motion.button>
+          ) : (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              className="glass-card rounded-2xl p-5"
+            >
+              <h3 className="font-semibold flex items-center gap-2"><Rocket className="h-4 w-4 text-primary" /> New startup</h3>
+              <form onSubmit={handleCreate} className="mt-4 space-y-3">
+                <div>
+                  <input {...register("name")} placeholder="Startup name *" className="w-full rounded-xl border border-border bg-input px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/40" />
+                  {errors.name && <p className="mt-0.5 text-xs text-destructive">{errors.name.message}</p>}
+                </div>
+                <input {...register("tagline")} placeholder="One-liner (optional)" className="w-full rounded-xl border border-border bg-input px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/40" />
+                <select {...register("industry")} className="w-full rounded-xl border border-border bg-input px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/40 text-muted-foreground">
+                  <option value="">Industry (optional)</option>
+                  {INDUSTRIES.map((i) => <option key={i} value={i}>{i}</option>)}
+                </select>
+                <select {...register("stage")} className="w-full rounded-xl border border-border bg-input px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/40 text-muted-foreground">
+                  <option value="">Stage (optional)</option>
+                  {STAGES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                </select>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setShowCreate(false)} className="flex-1 glass rounded-xl py-2 text-sm font-medium">Cancel</button>
+                  <button type="submit" disabled={createStartup.isPending} className="flex-1 btn-primary rounded-xl py-2 text-sm font-medium flex items-center justify-center gap-2">
+                    {createStartup.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
+                    Create
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+10. NEW ROUTE: QUESTIONNAIRE
+
+src/routes/app.validate.$startupId.tsx — /app/validate/:startupId — 9-section questionnaire wizard:
+
+This is the most important route. Build it as a complete multi-step form:
+
+tsximport { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { motion, AnimatePresence } from "framer-motion";
+import { useState, useEffect } from "react";
+import { useForm } from "react-hook-form";
+import { ChevronLeft, ChevronRight, Loader2, Sparkles, CheckCircle2 } from "lucide-react";
+import { useQuestionnaire, useSaveSection } from "@/hooks/use-questionnaire";
+import { useStartups } from "@/hooks/use-startups";
+import { useGenerateReport } from "@/hooks/use-reports";
+import { ScoreRing } from "@/components/ScoreRing";
+import type { Startup } from "@/lib/supabase/types";
+
+export const Route = createFileRoute("/app/validate/$startupId")({
+  component: QuestionnairePage,
+});
+
+// Section titles, descriptions, and fields for each of the 9 sections
+const SECTIONS = [
+  {
+    id: 1,
+    title: "The Problem",
+    subtitle: "Define the pain you're solving",
+    icon: "🎯",
+    fields: [
+      { name: "problem_statement", label: "What problem are you solving?", type: "textarea", placeholder: "Describe the specific problem your startup addresses. Be specific and concrete.", required: true, minLength: 20 },
+      { name: "problem_target_audience", label: "Who experiences this problem?", type: "textarea", placeholder: "Describe your target audience in detail — demographics, behaviors, context.", required: true },
+      { name: "problem_urgency", label: "How urgent is this problem?", type: "select", options: [
+        { value: "critical", label: "Critical — people actively seek solutions" },
+        { value: "important", label: "Important — but not top priority" },
+        { value: "nice-to-have", label: "Nice to have — not actively sought" },
+      ], required: true },
+      { name: "problem_evidence", label: "What evidence do you have that this problem exists?", type: "textarea", placeholder: "Customer interviews, surveys, personal experience, data, etc.", required: false },
+    ],
+  },
+  {
+    id: 2,
+    title: "Your Solution",
+    subtitle: "How you uniquely solve the problem",
+    icon: "💡",
+    fields: [
+      { name: "solution_description", label: "Describe your solution", type: "textarea", placeholder: "What exactly does your product or service do? Be specific.", required: true, minLength: 20 },
+      { name: "solution_unique_value", label: "What is your unique value proposition?", type: "textarea", placeholder: "Why is your solution better than alternatives?", required: true },
+      { name: "solution_how_it_works", label: "How does it work? (briefly)", type: "textarea", placeholder: "Walk through the core user journey or workflow.", required: true },
+      { name: "solution_unfair_advantage", label: "What is your unfair advantage?", type: "textarea", placeholder: "Proprietary data, patents, exclusive partnerships, unique team expertise, etc.", required: false },
+    ],
+  },
+  {
+    id: 3,
+    title: "Market Opportunity",
+    subtitle: "Size and timing of the market",
+    icon: "📊",
+    fields: [
+      { name: "market_tam_size", label: "Total Addressable Market (TAM)", type: "input", placeholder: "e.g. $12B global market for project management tools", required: true },
+      { name: "market_sam_size", label: "Serviceable Addressable Market (SAM)", type: "input", placeholder: "e.g. $2B for SMB project management in North America", required: false },
+      { name: "market_som_size", label: "Serviceable Obtainable Market (SOM)", type: "input", placeholder: "e.g. $50M over 3 years — 2.5% market share", required: false },
+      { name: "market_growth_rate", label: "Market growth rate", type: "input", placeholder: "e.g. Growing at 18% YoY, driven by remote work adoption", required: false },
+      { name: "market_timing_why_now", label: "Why is NOW the right time?", type: "textarea", placeholder: "What recent changes (tech, regulation, behavior) make now the right moment?", required: false },
+    ],
+  },
+  {
+    id: 4,
+    title: "Your Customers",
+    subtitle: "Who you serve and what you know about them",
+    icon: "👥",
+    fields: [
+      { name: "icp_description", label: "Ideal Customer Profile (ICP)", type: "textarea", placeholder: "Describe your perfect customer in detail — job title, company size, tools they use, budget, etc.", required: true },
+      { name: "customer_segments", label: "Customer segments (if multiple)", type: "input", placeholder: "e.g. Segment 1: Solo founders, Segment 2: 2-10 person startups", required: false },
+      { name: "customer_interviews_done", label: "How many customer interviews have you done?", type: "number", placeholder: "0", required: false },
+      { name: "customer_evidence", label: "What did you learn from customers?", type: "textarea", placeholder: "Key insights, quotes, pain points confirmed, surprises.", required: false },
+      { name: "customer_pain_intensity", label: "How intense is the pain you solve?", type: "input", placeholder: "e.g. High — spend 8+ hours/week on this problem today", required: false },
+    ],
+  },
+  {
+    id: 5,
+    title: "Revenue Model",
+    subtitle: "How your business makes money",
+    icon: "💰",
+    fields: [
+      { name: "business_model", label: "Business model", type: "select", options: [
+        { value: "saas_monthly", label: "SaaS — Monthly subscription" },
+        { value: "saas_annual", label: "SaaS — Annual subscription" },
+        { value: "usage_based", label: "Usage-based / Pay as you go" },
+        { value: "marketplace", label: "Marketplace (transaction %, take rate)" },
+        { value: "freemium", label: "Freemium (free tier + paid upgrades)" },
+        { value: "one_time", label: "One-time purchase / license" },
+        { value: "services", label: "Services / Consulting" },
+        { value: "ads", label: "Advertising" },
+        { value: "other", label: "Other" },
+      ], required: true },
+      { name: "pricing_model", label: "Pricing structure", type: "input", placeholder: "e.g. 3 tiers: Starter $29/mo, Pro $79/mo, Scale $199/mo", required: false },
+      { name: "price_point", label: "Primary price point", type: "input", placeholder: "e.g. $49/month per seat", required: false },
+      { name: "revenue_current", label: "Current revenue", type: "input", placeholder: "e.g. $0 (pre-launch), $2,400 MRR, $50K ARR", required: false },
+      { name: "unit_economics", label: "Unit economics (if known)", type: "textarea", placeholder: "CAC, LTV, gross margin, payback period, etc.", required: false },
+    ],
+  },
+  {
+    id: 6,
+    title: "Competition",
+    subtitle: "The competitive landscape and your moat",
+    icon: "⚔️",
+    fields: [
+      { name: "main_competitors", label: "Who are your main competitors?", type: "textarea", placeholder: "List direct and indirect competitors. Include well-funded ones and alternatives users use today.", required: true },
+      { name: "competitive_advantages", label: "How are you better than them?", type: "textarea", placeholder: "Specific advantages: 10x faster, 50% cheaper, works offline, better UX, etc.", required: true },
+      { name: "market_differentiation", label: "What is your key differentiator?", type: "input", placeholder: "The one thing competitors cannot easily copy", required: false },
+      { name: "defensibility_moat", label: "What is your defensibility moat?", type: "textarea", placeholder: "Network effects, proprietary data, switching costs, brand, regulatory barriers, etc.", required: false },
+    ],
+  },
+  {
+    id: 7,
+    title: "The Team",
+    subtitle: "Who is building this and why you",
+    icon: "🚀",
+    fields: [
+      { name: "founders_description", label: "Describe the founding team", type: "textarea", placeholder: "Who are the founders? What are their backgrounds and why are they uniquely qualified?", required: true },
+      { name: "team_size", label: "Total team size (including founders)", type: "number", placeholder: "1", required: false },
+      { name: "relevant_experience", label: "Most relevant experience for this startup", type: "textarea", placeholder: "Domain expertise, industry experience, technical skills, previous companies, exits, etc.", required: false },
+      { name: "advisors", label: "Advisors / mentors", type: "input", placeholder: "Notable advisors and how they help", required: false },
+      { name: "team_gaps", label: "Key team gaps you need to fill", type: "input", placeholder: "e.g. Need a VP Sales, ML engineer, and enterprise AE", required: false },
+    ],
+  },
+  {
+    id: 8,
+    title: "Traction",
+    subtitle: "Proof that people want what you're building",
+    icon: "📈",
+    fields: [
+      { name: "current_users", label: "Current users / customers", type: "number", placeholder: "0", required: false },
+      { name: "revenue_monthly", label: "Monthly recurring revenue (MRR)", type: "input", placeholder: "e.g. $0, $1,200 MRR, $45K MRR", required: false },
+      { name: "growth_rate", label: "Month-over-month growth", type: "input", placeholder: "e.g. 25% MoM user growth, 18% MoM revenue growth", required: false },
+      { name: "key_milestones", label: "Key milestones achieved", type: "textarea", placeholder: "Launched MVP, first paying customer, pilot with Fortune 500, press coverage, accelerator, etc.", required: false },
+      { name: "notable_customers", label: "Notable customers / case studies", type: "input", placeholder: "Company names or anonymized descriptions if under NDA", required: false },
+    ],
+  },
+  {
+    id: 9,
+    title: "Funding",
+    subtitle: "Your funding history and ask",
+    icon: "💎",
+    fields: [
+      { name: "funding_raised", label: "Total funding raised so far", type: "input", placeholder: "e.g. $0 (bootstrapped), $50K from friends & family, $500K pre-seed", required: false },
+      { name: "current_investors", label: "Current investors (if any)", type: "input", placeholder: "e.g. Y Combinator, 3 angels from the fintech space", required: false },
+      { name: "funding_seeking", label: "How much are you raising now?", type: "input", placeholder: "e.g. $1.5M seed round", required: false },
+      { name: "use_of_funds", label: "Use of funds", type: "textarea", placeholder: "Hiring plan, product development, marketing, operations timeline.", required: false },
+      { name: "runway_months", label: "Current runway (months)", type: "number", placeholder: "e.g. 18", required: false },
+    ],
+  },
+];
+
+function QuestionnairePage() {
+  const { startupId } = Route.useParams();
+  const navigate = useNavigate();
+  const { data: startupsData } = useStartups();
+  const { data: qData, isLoading } = useQuestionnaire(startupId);
+  const saveSection = useSaveSection();
+  const generateReport = useGenerateReport();
+  
+  const startup: Startup | undefined = startupsData?.startups?.find((s) => s.id === startupId);
+  const questionnaire = qData?.response;
+  
+  const [currentSection, setCurrentSection] = useState(1);
+  const [completedSections, setCompletedSections] = useState<Set<number>>(new Set());
+  const [isGenerating, setIsGenerating] = useState(false);
+  
+  const { register, handleSubmit, reset, watch, formState: { errors } } = useForm();
+  
+  useEffect(() => {
+    if (questionnaire) {
+      setCurrentSection(questionnaire.current_section || 1);
+      // Mark completed sections
+      const completed = new Set<number>();
+      for (let i = 1; i < (questionnaire.current_section || 1); i++) {
+        completed.add(i);
+      }
+      setCompletedSections(completed);
+      // Pre-fill current section's fields
+      const section = SECTIONS.find((s) => s.id === questionnaire.current_section);
+      if (section) {
+        const values: Record<string, unknown> = {};
+        section.fields.forEach((f) => {
+          const key = f.name as keyof typeof questionnaire;
+          if (questionnaire[key] !== null && questionnaire[key] !== undefined) {
+            values[f.name] = questionnaire[key];
+          }
+        });
+        reset(values);
+      }
+    }
+  }, [questionnaire, reset]);
+
+  const section = SECTIONS.find((s) => s.id === currentSection)!;
+  const progress = ((currentSection - 1) / 9) * 100;
+  const isLastSection = currentSection === 9;
+  
+  const onSubmit = handleSubmit(async (formData) => {
+    // Convert number fields
+    const processedData: Record<string, unknown> = { ...formData };
+    section.fields.forEach((f) => {
+      if (f.type === "number" && processedData[f.name]) {
+        processedData[f.name] = parseInt(String(processedData[f.name]), 10) || 0;
+      }
+    });
+    
+    const isFinal = isLastSection;
+    await saveSection.mutateAsync({
+      startup_id: startupId,
+      section: currentSection,
+      data: processedData,
+      is_final: isFinal,
+    });
+    
+    setCompletedSections((prev) => new Set([...prev, currentSection]));
+    
+    if (isFinal) {
+      // Generate report
+      setIsGenerating(true);
+      try {
+        const result = await generateReport.mutateAsync(startupId);
+        if (result?.reportId) {
+          navigate({ to: "/app/reports/$reportId", params: { reportId: result.reportId } });
+        }
+      } finally {
+        setIsGenerating(false);
+      }
+    } else {
+      setCurrentSection((prev) => prev + 1);
+      reset();
+    }
+  });
+
+  if (isLoading) return (
+    <div className="flex items-center justify-center min-h-[60vh]">
+      <Loader2 className="h-8 w-8 animate-spin text-primary" />
+    </div>
+  );
+
+  if (isGenerating) return (
+    <div className="flex flex-col items-center justify-center min-h-[60vh] gap-6">
+      <ScoreRing value={0} size={160} label="Analyzing..." />
+      <div className="text-center">
+        <h2 className="text-2xl font-semibold">Generating your validation report</h2>
+        <p className="mt-2 text-sm text-muted-foreground">Our AI is analyzing your startup across 6 dimensions. This takes ~30 seconds.</p>
+      </div>
+      <div className="flex items-center gap-3 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        Processing with Llama 3.1 70B...
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="max-w-3xl mx-auto space-y-8">
+      {/* Header */}
+      <div>
+        <div className="flex items-center gap-2 text-sm text-muted-foreground mb-2">
+          <button onClick={() => navigate({ to: "/app/validate" })} className="hover:text-foreground transition flex items-center gap-1">
+            <ChevronLeft className="h-4 w-4" />
+            {startup?.name ?? "Startup"}
+          </button>
+          <span>/</span>
+          <span>Questionnaire</span>
+        </div>
+        <h1 className="text-3xl font-semibold tracking-tight" style={{ fontFamily: "var(--font-display)" }}>
+          {section.icon} {section.title}
+        </h1>
+        <p className="mt-1 text-sm text-muted-foreground">{section.subtitle}</p>
+      </div>
+
+      {/* Progress bar */}
+      <div>
+        <div className="flex items-center justify-between text-xs text-muted-foreground mb-2">
+          <span>Section {currentSection} of 9</span>
+          <span>{Math.round(progress)}% complete</span>
+        </div>
+        <div className="h-2 rounded-full bg-muted overflow-hidden">
+          <motion.div
+            animate={{ width: `${progress}%` }}
+            transition={{ duration: 0.5, ease: "easeOut" }}
+            className="h-full rounded-full"
+            style={{ background: "var(--gradient-primary)" }}
+          />
+        </div>
+        <div className="mt-2 flex gap-1.5">
+          {SECTIONS.map((s) => (
+            <button
+              key={s.id}
+              onClick={() => s.id <= (questionnaire?.current_section ?? 1) && setCurrentSection(s.id)}
+              className={`flex-1 h-1 rounded-full transition ${
+                completedSections.has(s.id) ? "opacity-100" : s.id === currentSection ? "opacity-70" : "opacity-20"
+              }`}
+              style={{ background: completedSections.has(s.id) ? "var(--gradient-primary)" : "currentColor" }}
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* Form */}
+      <AnimatePresence mode="wait">
+        <motion.form
+          key={currentSection}
+          initial={{ opacity: 0, x: 20 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: -20 }}
+          transition={{ duration: 0.3 }}
+          onSubmit={onSubmit}
+          className="glass-card rounded-3xl p-8 space-y-6"
+        >
+          {section.fields.map((field) => (
+            <div key={field.name}>
+              <label className="text-sm font-medium flex items-center gap-1.5">
+                {field.label}
+                {field.required && <span className="text-primary">*</span>}
+              </label>
+              
+              {field.type === "textarea" ? (
+                <textarea
+                  {...register(field.name, field.required ? { required: "This field is required" } : {})}
+                  placeholder={field.placeholder}
+                  rows={4}
+                  className="mt-1.5 w-full rounded-xl border border-border bg-input px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary/50 transition resize-none"
+                />
+              ) : field.type === "select" ? (
+                <select
+                  {...register(field.name, field.required ? { required: "Please select an option" } : {})}
+                  className="mt-1.5 w-full rounded-xl border border-border bg-input px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary/50 transition"
+                >
+                  <option value="">Select an option...</option>
+                  {field.options?.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  {...register(field.name, field.required ? { required: "This field is required" } : {})}
+                  type={field.type}
+                  placeholder={field.placeholder}
+                  className="mt-1.5 w-full rounded-xl border border-border bg-input px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary/50 transition"
+                />
+              )}
+              
+              {errors[field.name] && (
+                <p className="mt-1 text-xs text-destructive">{errors[field.name]?.message as string}</p>
+              )}
+            </div>
+          ))}
+
+          {/* Navigation */}
+          <div className="flex items-center justify-between pt-2">
+            <button
+              type="button"
+              onClick={() => currentSection > 1 && setCurrentSection((prev) => prev - 1)}
+              disabled={currentSection === 1}
+              className="glass rounded-xl px-4 py-2.5 text-sm font-medium flex items-center gap-2 disabled:opacity-40 hover:-translate-x-0.5 transition"
+            >
+              <ChevronLeft className="h-4 w-4" /> Previous
+            </button>
+
+            <button
+              type="submit"
+              disabled={saveSection.isPending}
+              className="btn-primary rounded-xl px-6 py-2.5 text-sm font-medium flex items-center gap-2 hover:translate-x-0.5 transition"
+            >
+              {saveSection.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : isLastSection ? (
+                <Sparkles className="h-4 w-4" />
+              ) : (
+                <ChevronRight className="h-4 w-4" />
+              )}
+              {isLastSection ? "Generate AI Report" : "Next section"}
+            </button>
+          </div>
+        </motion.form>
+      </AnimatePresence>
+
+      {/* Section overview sidebar summary */}
+      <div className="grid grid-cols-3 sm:grid-cols-9 gap-1.5">
+        {SECTIONS.map((s) => (
+          <div key={s.id} className={`text-center p-2 rounded-xl text-xs transition ${
+            s.id === currentSection ? "bg-primary/20 text-primary" :
+            completedSections.has(s.id) ? "bg-emerald-950/40 text-emerald-500" :
+            "text-muted-foreground"
+          }`}>
+            <div className="text-base">{completedSections.has(s.id) ? "✓" : s.icon}</div>
+            <div className="mt-0.5 hidden sm:block truncate">{s.title.split(" ")[0]}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+
+11. NEW ROUTE: REPORT VIEW
+
+src/routes/app.reports.$reportId.tsx — Full validation report display:
+
+tsximport { createFileRoute, Link } from "@tanstack/react-router";
+import { motion } from "framer-motion";
+import { Loader2, Download, Share2, ArrowLeft, AlertTriangle, Lightbulb, TrendingUp, Shield, CheckCircle2, XCircle } from "lucide-react";
+import { useReport } from "@/hooks/use-reports";
+import { ScoreRing } from "@/components/ScoreRing";
+import type { Risk, Recommendation, InvestorGrade } from "@/lib/supabase/types";
+
+export const Route = createFileRoute("/app/reports/$reportId")({
+  component: ReportViewPage,
+});
+
+const gradeColors: Record<InvestorGrade, string> = {
+  "A+": "text-emerald-400",
+  "A": "text-emerald-500",
+  "A-": "text-teal-400",
+  "B+": "text-cyan-400",
+  "B": "text-blue-400",
+  "B-": "text-indigo-400",
+  "C": "text-amber-400",
+  "D": "text-red-400",
+};
+
+const severityColors = {
+  high: "bg-red-950/60 text-red-400 border-red-800/60",
+  medium: "bg-amber-950/60 text-amber-400 border-amber-800/60",
+  low: "bg-blue-950/60 text-blue-400 border-blue-800/60",
+};
+
+const impactColors = {
+  high: "bg-emerald-950/60 text-emerald-400",
+  medium: "bg-cyan-950/60 text-cyan-400",
+  low: "bg-slate-950/60 text-slate-400",
+};
+
+function ScoreBar({ label, value, color = "#00BBCC" }: { label: string; value: number; color?: string }) {
+  return (
+    <div>
+      <div className="flex justify-between text-xs mb-1.5">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="font-semibold tabular-nums">{value}</span>
+      </div>
+      <div className="h-2 rounded-full bg-muted overflow-hidden">
+        <motion.div
+          initial={{ width: 0 }}
+          whileInView={{ width: `${value}%` }}
+          viewport={{ once: true }}
+          transition={{ duration: 1.2, ease: "easeOut" }}
+          className="h-full rounded-full"
+          style={{ background: color }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function ReportViewPage() {
+  const { reportId } = Route.useParams();
+  const { data, isLoading, error } = useReport(reportId);
+  const report = data?.report;
+
+  if (isLoading) return (
+    <div className="flex items-center justify-center min-h-[60vh]">
+      <Loader2 className="h-8 w-8 animate-spin text-primary" />
+    </div>
+  );
+
+  if (error || !report) return (
+    <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 text-center">
+      <XCircle className="h-12 w-12 text-destructive" />
+      <h2 className="text-xl font-semibold">Report not found</h2>
+      <Link to="/app/reports" className="text-primary hover:underline">Back to reports</Link>
+    </div>
+  );
+
+  const startup = (report as any).startups;
+
+  return (
+    <div className="max-w-5xl mx-auto space-y-8 pb-16">
+      {/* Header */}
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <Link to="/app/reports" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition mb-3">
+            <ArrowLeft className="h-4 w-4" /> All reports
+          </Link>
+          <h1 className="text-3xl font-semibold tracking-tight" style={{ fontFamily: "var(--font-display)" }}>
+            {startup?.name ?? "Validation Report"}
+          </h1>
+          <div className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+            {startup?.industry && <span>{startup.industry}</span>}
+            {startup?.stage && <span>· {startup.stage.replace("_", " ")}</span>}
+            <span>· {new Date(report.created_at).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}</span>
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <button className="glass rounded-xl px-4 py-2 text-sm font-medium inline-flex items-center gap-2">
+            <Share2 className="h-4 w-4" /> Share
+          </button>
+          <button className="glass rounded-xl px-4 py-2 text-sm font-medium inline-flex items-center gap-2">
+            <Download className="h-4 w-4" /> Download PDF
+          </button>
+        </div>
+      </div>
+
+      {/* Executive Summary + Overall Score */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Score ring */}
+        <motion.div
+          initial={{ opacity: 0, scale: 0.95 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.5 }}
+          className="rounded-2xl p-8 relative overflow-hidden text-white flex flex-col items-center"
+          style={{ background: "linear-gradient(135deg, #15102e 0%, #2c1a55 55%, #4f37b8 130%)" }}
+        >
+          <div className="absolute -top-20 -right-20 h-64 w-64 rounded-full blur-3xl opacity-40" style={{ background: "#EC4899" }} />
+          <div className="relative text-center">
+            <div className="text-xs uppercase tracking-[0.2em] text-white/60 mb-4">Overall Score</div>
+            <ScoreRing
+              value={report.composite_score ?? 0}
+              size={160}
+              label="validation"
+              gradientFrom="#00BBCC"
+              gradientTo="#6366F1"
+            />
+            <div className="mt-4">
+              <div className="text-xs text-white/60">Investor Readiness</div>
+              <div className={`text-4xl font-bold mt-1 ${gradeColors[(report.investor_readiness_grade ?? "C") as InvestorGrade]}`}>
+                {report.investor_readiness_grade ?? "—"}
+              </div>
+            </div>
+          </div>
+        </motion.div>
+
+        {/* Sub-scores + executive summary */}
+        <div className="lg:col-span-2 space-y-5">
+          {/* Executive summary */}
+          <div className="glass-card rounded-2xl p-6">
+            <h2 className="text-base font-semibold flex items-center gap-2 mb-3">
+              <Shield className="h-4 w-4 text-primary" /> Executive Summary
+            </h2>
+            <p className="text-sm text-muted-foreground leading-relaxed">{report.executive_summary}</p>
+          </div>
+
+          {/* Sub-scores */}
+          <div className="glass-card rounded-2xl p-6">
+            <h2 className="text-base font-semibold mb-4">Dimension Scores</h2>
+            <div className="space-y-3">
+              <ScoreBar label="Problem" value={report.score_problem ?? 0} color="#00BBCC" />
+              <ScoreBar label="Market" value={report.score_market ?? 0} color="#6366F1" />
+              <ScoreBar label="Product / Solution" value={report.score_product ?? 0} color="#EC4899" />
+              <ScoreBar label="Team" value={report.score_team ?? 0} color="#22CC77" />
+              <ScoreBar label="Traction" value={report.score_traction ?? 0} color="#F59E0B" />
+              <ScoreBar label="Business Model" value={report.score_business_model ?? 0} color="#8B5CF6" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* SWOT Analysis */}
+      <div>
+        <h2 className="text-xl font-semibold tracking-tight mb-4">SWOT Analysis</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {[
+            { label: "Strengths", key: "swot_strengths", icon: CheckCircle2, color: "emerald", bg: "bg-emerald-950/30 border-emerald-800/40" },
+            { label: "Weaknesses", key: "swot_weaknesses", icon: XCircle, color: "red", bg: "bg-red-950/30 border-red-800/40" },
+            { label: "Opportunities", key: "swot_opportunities", icon: TrendingUp, color: "cyan", bg: "bg-cyan-950/30 border-cyan-800/40" },
+            { label: "Threats", key: "swot_threats", icon: AlertTriangle, color: "amber", bg: "bg-amber-950/30 border-amber-800/40" },
+          ].map(({ label, key, icon: Icon, color, bg }) => (
+            <motion.div
+              key={key}
+              initial={{ opacity: 0, y: 16 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true }}
+              className={`rounded-2xl p-5 border ${bg}`}
+            >
+              <div className="flex items-center gap-2 mb-3">
+                <Icon className={`h-4 w-4 text-${color}-400`} />
+                <h3 className={`text-sm font-semibold text-${color}-400`}>{label}</h3>
+              </div>
+              <ul className="space-y-2">
+                {((report as any)[key] ?? []).map((item: string, i: number) => (
+                  <li key={i} className="flex items-start gap-2 text-sm text-muted-foreground">
+                    <div className={`mt-1.5 h-1.5 w-1.5 rounded-full bg-${color}-400 shrink-0`} />
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            </motion.div>
+          ))}
+        </div>
+      </div>
+
+      {/* Risks */}
+      <div>
+        <h2 className="text-xl font-semibold tracking-tight mb-4 flex items-center gap-2">
+          <AlertTriangle className="h-5 w-5 text-amber-400" /> Key Risks
+        </h2>
+        <div className="space-y-3">
+          {(report.risks ?? []).map((risk: Risk, i: number) => (
+            <motion.div
+              key={i}
+              initial={{ opacity: 0, x: -12 }}
+              whileInView={{ opacity: 1, x: 0 }}
+              viewport={{ once: true }}
+              transition={{ delay: i * 0.08 }}
+              className="glass-card rounded-2xl p-5"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex-1">
+                  <div className="flex items-center gap-2 mb-1">
+                    <h3 className="font-semibold text-sm">{risk.title}</h3>
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full border ${severityColors[risk.severity as keyof typeof severityColors]}`}>
+                      {risk.severity}
+                    </span>
+                  </div>
+                  <p className="text-sm text-muted-foreground">{risk.description}</p>
+                  <div className="mt-2 text-xs text-primary flex items-start gap-1.5">
+                    <Shield className="h-3 w-3 mt-0.5 shrink-0" />
+                    <span>{risk.mitigation}</span>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          ))}
+        </div>
+      </div>
+
+      {/* Recommendations */}
+      <div>
+        <h2 className="text-xl font-semibold tracking-tight mb-4 flex items-center gap-2">
+          <Lightbulb className="h-5 w-5 text-primary" /> AI Recommendations
+        </h2>
+        <div className="space-y-3">
+          {(report.recommendations ?? []).map((rec: Recommendation, i: number) => (
+            <motion.div
+              key={i}
+              initial={{ opacity: 0, x: -12 }}
+              whileInView={{ opacity: 1, x: 0 }}
+              viewport={{ once: true }}
+              transition={{ delay: i * 0.08 }}
+              className="glass-card rounded-2xl p-5"
+            >
+              <div className="flex items-start gap-4">
+                <div className="h-9 w-9 rounded-xl flex items-center justify-center text-white font-bold text-sm shrink-0"
+                  style={{ background: "var(--gradient-primary)" }}>
+                  {i + 1}
+                </div>
+                <div className="flex-1">
+                  <div className="flex items-center gap-2 flex-wrap mb-1">
+                    <h3 className="font-semibold text-sm">{rec.title}</h3>
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full ${impactColors[rec.impact as keyof typeof impactColors]}`}>
+                      {rec.impact} impact
+                    </span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
+                      {rec.timeframe}
+                    </span>
+                  </div>
+                  <p className="text-sm text-muted-foreground">{rec.description}</p>
+                </div>
+              </div>
+            </motion.div>
+          ))}
+        </div>
+      </div>
+
+      {/* Market Insights */}
+      {report.market_insights && (
+        <div className="glass-card rounded-2xl p-6">
+          <h2 className="text-base font-semibold flex items-center gap-2 mb-4">
+            <TrendingUp className="h-4 w-4 text-primary" /> Market Insights
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+            <div>
+              <div className="text-xs text-muted-foreground uppercase tracking-wider mb-1">TAM Assessment</div>
+              <div className="font-medium">{report.market_insights.tam}</div>
+            </div>
+            <div>
+              <div className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Competition Level</div>
+              <div className="font-medium capitalize">{report.market_insights.competition_level?.replace("_", " ")}</div>
+            </div>
+            <div>
+              <div className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Timing Score</div>
+              <div className="font-medium">{report.market_insights.timing_score}/100</div>
+            </div>
+          </div>
+          <p className="mt-4 text-sm text-muted-foreground">{report.market_insights.notes}</p>
+        </div>
+      )}
+
+      {/* Meta info */}
+      <div className="text-xs text-muted-foreground text-center">
+        Generated with {report.ai_model_used ?? "AI"} · {report.tokens_used?.toLocaleString()} tokens · {report.processing_time_ms ? `${(report.processing_time_ms / 1000).toFixed(1)}s` : ""} processing time
+      </div>
+    </div>
+  );
+}
+
+
+12. MODIFY EXISTING ROUTES TO USE REAL DATA
+
+src/routes/app.tsx — Add auth guard:
+
+tsx// MODIFY: Add session check at the top of AppLayout
+// If no session, redirect to /auth/login
+// Wire real user name/email from useProfile() hook
+// Replace hardcoded "Amelia Chen" / "Nimbus AI" with profile data
+// Add real sign-out button to header user menu
+// The "New validation" button in sidebar should navigate to /app/validate
+
+src/routes/app.dashboard.tsx — Wire real data:
+
+tsx// MODIFY: Import useDashboardStats, useProfile, useReports
+// Replace all hardcoded metric values with real data from useDashboardStats()
+// Show loading skeletons while data loads (use Skeleton from shadcn/ui)
+// Real reports table: map over useReports().data?.reports
+// Handle empty states gracefully
+// Keep all animations and glass styling intact
+
+src/routes/app.reports.tsx — Wire real reports:
+
+tsx// MODIFY: Import useReports hook
+// Map real reports from database instead of hardcoded array
+// Wire search input to filter reports client-side
+// Wire status filter tabs
+// "New report" button → navigate to /app/validate
+// Report row "Open" button → navigate to /app/reports/:reportId
+// Show empty state if no reports yet
+
+
+13. ENV VARIABLES
+
+Create .env.local with these variables:
+
+bashVITE_SUPABASE_URL=https://your-project.supabase.co
+VITE_SUPABASE_ANON_KEY=your-anon-key
+
+# Server-only (never VITE_ prefix)
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_ANON_KEY=your-anon-key
+SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
+GROQ_API_KEY=your-groq-api-key
+SITE_URL=http://localhost:3000
+
+
+14. PACKAGES TO INSTALL
+
+bashbun add @supabase/supabase-js @supabase/ssr
+
+No other packages needed — everything else is already in package.json.
+
+
+IMPORTANT CONSTRAINTS
+
+
+NEVER use localStorage or sessionStorage — Supabase auth is managed via cookies in SSR mode
+All server-only code goes inside createServerFn handlers — imports inside .handler() are tree-shaken from the browser
+NEVER import from .server.ts files in React components — only in createServerFn handlers
+Preserve ALL existing styles — glass utilities, gradients, animations, color tokens must stay exactly as-is
+Preserve ALL existing component markup — only add real data and loading states to existing routes
+The @lovable.dev/vite-tanstack-config already handles nitro, tailwind, react, tsconfig paths — do NOT add these to vite.config.ts
+Use requireSession() helper in every server function — never trust client-passed user IDs
+Validate all input with zod inside inputValidator() before hitting the database
+Use the service role client (getSupabaseServerClient()) only server-side — it bypasses RLS
+Route file naming convention — TanStack Router file-based routing: app.validate.$startupId.tsx maps to /app/validate/:startupId
+
+
+
+SUMMARY OF DELIVERABLES
+
+When complete, the app must have:
+
+
+✅ Auth flow: Sign up → email verify → sign in → sign out
+✅ Protected app routes: Redirect unauthenticated users to /auth/login
+✅ Startup management: Create, list, soft-delete startups
+✅ 9-section questionnaire: Multi-step form with auto-save per section
+✅ AI report generation: Groq Llama 3.1 70B → structured JSON → Supabase
+✅ Report view: Full validation report with all AI-generated sections
+✅ Dashboard: Real metrics from database (not hardcoded)
+✅ Reports list: Real paginated/filterable reports
+✅ Plan limits: Free tier limited to 1 report, enforced server-side
+✅ All existing UI preserved: Glass design system, animations, color tokens unchanged

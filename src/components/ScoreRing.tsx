@@ -2,7 +2,7 @@ import { motion, useInView } from "framer-motion";
 import { useRef } from "react";
 
 interface ScoreRingProps {
-  value: number;          // 0..100
+  value: number; // 0..100
   size?: number;
   stroke?: number;
   label?: string;
@@ -30,7 +30,10 @@ export function ScoreRing({
   const gid = `ring-grad-${gradientFrom.slice(1)}-${gradientTo.slice(1)}`;
 
   return (
-    <div className={`relative inline-flex items-center justify-center ${className}`} style={{ width: size, height: size }}>
+    <div
+      className={`relative inline-flex items-center justify-center ${className}`}
+      style={{ width: size, height: size }}
+    >
       {/* Glow */}
       <div
         className="absolute inset-2 rounded-full blur-2xl opacity-50"
@@ -66,7 +69,10 @@ export function ScoreRing({
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <div className="text-4xl font-semibold tracking-tight tabular-nums" style={{ fontFamily: "var(--font-display)" }}>
+        <div
+          className="text-4xl font-semibold tracking-tight tabular-nums"
+          style={{ fontFamily: "var(--font-display)" }}
+        >
           <motion.span
             initial={{ opacity: 0, y: 6 }}
             animate={inView ? { opacity: 1, y: 0 } : {}}
@@ -75,7 +81,11 @@ export function ScoreRing({
             {value}
           </motion.span>
         </div>
-        {label && <div className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground mt-0.5">{label}</div>}
+        {label && (
+          <div className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground mt-0.5">
+            {label}
+          </div>
+        )}
         {sub && <div className="text-[11px] text-muted-foreground mt-1">{sub}</div>}
       </div>
     </div>

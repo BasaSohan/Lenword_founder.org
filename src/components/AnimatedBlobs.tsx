@@ -2,7 +2,10 @@ import { motion } from "framer-motion";
 
 export function AnimatedBlobs({ className = "" }: { className?: string }) {
   return (
-    <div className={`pointer-events-none absolute inset-0 overflow-hidden ${className}`} aria-hidden>
+    <div
+      className={`pointer-events-none absolute inset-0 overflow-hidden ${className}`}
+      aria-hidden
+    >
       {/* Mesh gradient base */}
       <div
         className="absolute inset-0 opacity-80"
@@ -16,7 +19,10 @@ export function AnimatedBlobs({ className = "" }: { className?: string }) {
       />
 
       {/* Morphing SVG blob 1 */}
-      <svg className="absolute -top-32 -left-24 h-[44rem] w-[44rem] blur-3xl opacity-60" viewBox="0 0 200 200">
+      <svg
+        className="absolute -top-32 -left-24 h-[44rem] w-[44rem] blur-3xl opacity-60"
+        viewBox="0 0 200 200"
+      >
         <defs>
           <linearGradient id="blob-a" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="var(--blob-a-from)" />
@@ -38,7 +44,10 @@ export function AnimatedBlobs({ className = "" }: { className?: string }) {
       </svg>
 
       {/* Morphing SVG blob 2 */}
-      <svg className="absolute -bottom-40 right-[-8rem] h-[40rem] w-[40rem] blur-3xl opacity-55" viewBox="0 0 200 200">
+      <svg
+        className="absolute -bottom-40 right-[-8rem] h-[40rem] w-[40rem] blur-3xl opacity-55"
+        viewBox="0 0 200 200"
+      >
         <defs>
           <linearGradient id="blob-b" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="var(--blob-b-from)" />

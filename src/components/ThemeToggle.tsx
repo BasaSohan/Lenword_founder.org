@@ -22,7 +22,11 @@ export function ThemeToggle() {
         transition={{ duration: 0.25, ease: "easeOut" }}
         className="absolute"
       >
-        {isDark ? <Moon className="h-4 w-4 text-cyan-400" /> : <Sun className="h-4 w-4 text-amber-500" />}
+        {isDark ? (
+          <Moon className="h-4 w-4 text-cyan-400" />
+        ) : (
+          <Sun className="h-4 w-4 text-amber-500" />
+        )}
       </motion.span>
     </motion.button>
   );
