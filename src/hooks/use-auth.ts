@@ -35,23 +35,20 @@ export function useSignIn() {
   const navigate = useNavigate();
   return useMutation({
     mutationFn: async (data: { email: string; password: string }) => {
-      const result = await signIn({ data });
       const { supabase } = await import("@/lib/supabase/client");
-      const { data: sessionData, error } = await supabase.auth.setSession({
-        access_token: result.access_token,
-        refresh_token: result.refresh_token,
+      const { data: authData, error } = await supabase.auth.signInWithPassword({
+        email: data.email,
+        password: data.password,
       });
       if (error) {
-        console.error("[useSignIn] setSession failed:", error);
+        console.error("[useSignIn] login failed:", error);
         throw error;
       }
-      console.log("[useSignIn] Session set successfully");
-      return sessionData;
+      return authData;
     },
-    onSuccess: (sessionData) => {
-      console.log("[useSignIn] onSuccess - setting session cache, navigating to dashboard");
-      if (sessionData?.session) {
-        queryClient.setQueryData(["session"], { session: sessionData.session });
+    onSuccess: (authData) => {
+      if (authData?.session) {
+        queryClient.setQueryData(["session"], { session: authData.session });
       }
       queryClient.invalidateQueries({ queryKey: ["profile"] });
       navigate({ to: "/app/dashboard" });
@@ -67,17 +64,23 @@ export function useSignUp() {
   const navigate = useNavigate();
   return useMutation({
     mutationFn: async (data: { email: string; password: string; full_name: string }) => {
-      const result = await signUp({ data });
-      if (!result.needsVerification && result.access_token) {
-        const { supabase } = await import("@/lib/supabase/client");
-        const { data: sessionData, error } = await supabase.auth.setSession({
-          access_token: result.access_token!,
-          refresh_token: result.refresh_token ?? "",
-        });
-        if (error) throw error;
-        return { ...result, session: sessionData?.session ?? null };
-      }
-      return { ...result, session: null };
+      // 1. Create user on server using admin client (bypasses email confirmation)
+      await signUp({ data });
+
+      // 2. Sign in the user in the browser to establish session and cookies
+      const { supabase } = await import("@/lib/supabase/client");
+      const { data: authData, error } = await supabase.auth.signInWithPassword({
+        email: data.email,
+        password: data.password,
+      });
+
+      if (error) throw error;
+      
+      return {
+        user: authData.user,
+        session: authData.session,
+        needsVerification: false,
+      };
     },
     onSuccess: (result) => {
       if (result?.needsVerification) {

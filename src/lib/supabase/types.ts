@@ -1,22 +1,36 @@
 export type Json = string | number | boolean | null | { [key: string]: Json } | Json[];
 
 export type StartupStage = "idea" | "validation" | "mvp" | "early_revenue";
-export type ProblemUrgency = "critical" | "important" | "nice-to-have";
-export type ReportStatus = "generating" | "ready" | "failed";
-export type InvestorGrade = "A+" | "A" | "A-" | "B+" | "B" | "B-" | "C" | "D";
-export type UserPlan = "free" | "pro" | "scale";
 
 export interface Profile {
   id: string;
   email: string;
   full_name: string | null;
-  avatar_url: string | null;
   company_name: string | null;
   role: string;
-  plan: UserPlan;
+  plan: string;
   reports_used: number;
   reports_limit: number;
   onboarded: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Subscription {
+  id: string;
+  user_id: string;
+  plan_type: string;
+  status: string;
+  current_period_end: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Credit {
+  id: string;
+  user_id: string;
+  balance: number;
+  total_used: number;
   created_at: string;
   updated_at: string;
 }
@@ -25,14 +39,14 @@ export interface Startup {
   id: string;
   user_id: string;
   name: string;
-  tagline: string | null;
-  industry: string | null;
-  stage: StartupStage | null;
   website: string | null;
   logo_url: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
+  stage?: StartupStage | null;
+  industry?: string | null;
+  tagline?: string | null;
 }
 
 export interface QuestionnaireResponse {
@@ -41,7 +55,7 @@ export interface QuestionnaireResponse {
   user_id: string;
   problem_statement: string | null;
   problem_target_audience: string | null;
-  problem_urgency: ProblemUrgency | null;
+  problem_urgency: string | null;
   problem_evidence: string | null;
   solution_description: string | null;
   solution_unique_value: string | null;
@@ -88,71 +102,81 @@ export interface QuestionnaireResponse {
   updated_at: string;
 }
 
-export interface Risk {
-  title: string;
-  description: string;
-  severity: "high" | "medium" | "low";
-  mitigation: string;
-}
-
-export interface Recommendation {
-  title: string;
-  description: string;
-  impact: "high" | "medium" | "low";
-  effort: "high" | "medium" | "low";
-  timeframe: string;
-}
-
-export interface MarketInsights {
-  tam: string;
-  competition_level: "very_high" | "high" | "medium" | "low";
-  timing_score: number;
-  notes: string;
-}
-
 export interface ValidationReport {
   id: string;
   startup_id: string;
   user_id: string;
-  questionnaire_id: string | null;
-  composite_score: number | null;
-  verdict: string | null;
-  fatal_flaw: string | null;
-  dimension_scores: Json | null;
-  problem_validation: Json | null;
-  customer_specificity: Json | null;
-  market_validation: Json | null;
-  monetization_validation: Json | null;
-  competitive_landscape: Json | null;
-  execution_feasibility: Json | null;
-  wrong_assumptions: Json | null;
-  why_it_will_fail: Json | null;
-  next_moves: Json | null;
   version: number;
-  status: ReportStatus;
-  generation_error: string | null;
-  ai_model_used: string | null;
-  tokens_used: number | null;
-  processing_time_ms: number | null;
+  overall_score: number | null;
+  fatal_flaw: string | null;
+  verdict: string | null;
+  dimension_scores: Json | null;
+  detailed_analysis: Json | null;
+  fix_recommendations: Json | null;
+  wrong_assumptions: Json | null;
+  failure_risks: Json | null;
+  next_moves: Json | null;
+  
+  // Frontend backward-compatibility fields
+  problem_validation?: Json | null;
+  customer_specificity?: Json | null;
+  market_validation?: Json | null;
+  monetization_validation?: Json | null;
+  competitive_landscape?: Json | null;
+  execution_feasibility?: Json | null;
+  why_it_will_fail?: Json | null;
+  ai_model_used?: string | null;
+  tokens_used?: number | null;
+  processing_time_ms?: number | null;
+  composite_score?: number | null;
+
   created_at: string;
   updated_at: string;
+}
+
+export interface ReportHistory {
+  id: string;
+  report_id: string;
+  previous_data: Json;
+  changed_at: string;
+}
+
+export interface AILog {
+  id: string;
+  report_id: string;
+  user_id: string;
+  model_used: string | null;
+  prompt: string | null;
+  response: string | null;
+  tokens_used: number | null;
+  processing_time_ms: number | null;
+  success: boolean;
+  error_message: string | null;
+  created_at: string;
+}
+
+export interface ActivityLog {
+  id: string;
+  user_id: string;
+  action: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  metadata: Json | null;
+  created_at: string;
 }
 
 export interface Database {
   public: {
     Tables: {
       profiles: { Row: Profile; Insert: Record<string, unknown>; Update: Record<string, unknown> };
+      subscriptions: { Row: Subscription; Insert: Record<string, unknown>; Update: Record<string, unknown> };
+      credits: { Row: Credit; Insert: Record<string, unknown>; Update: Record<string, unknown> };
       startups: { Row: Startup; Insert: Record<string, unknown>; Update: Record<string, unknown> };
-      questionnaire_responses: {
-        Row: QuestionnaireResponse;
-        Insert: Record<string, unknown>;
-        Update: Record<string, unknown>;
-      };
-      validation_reports: {
-        Row: ValidationReport;
-        Insert: Record<string, unknown>;
-        Update: Record<string, unknown>;
-      };
+      questionnaire_responses: { Row: QuestionnaireResponse; Insert: Record<string, unknown>; Update: Record<string, unknown> };
+      validation_reports: { Row: ValidationReport; Insert: Record<string, unknown>; Update: Record<string, unknown> };
+      report_history: { Row: ReportHistory; Insert: Record<string, unknown>; Update: Record<string, unknown> };
+      ai_logs: { Row: AILog; Insert: Record<string, unknown>; Update: Record<string, unknown> };
+      activity_logs: { Row: ActivityLog; Insert: Record<string, unknown>; Update: Record<string, unknown> };
     };
   };
 }

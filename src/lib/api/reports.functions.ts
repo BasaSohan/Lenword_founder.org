@@ -63,7 +63,7 @@ export const generateReport = createServerFn({ method: "POST" })
     const startTime = Date.now();
 
     try {
-      const aiResult = await runAIValidation(qData, startupData.name, config.groqApiKey);
+      const aiResult = await runAIValidation(qData, startupData.name, config);
 
       const { data: updatedReport, error: updateError } = await admin
         .from("validation_reports")
@@ -82,7 +82,7 @@ export const generateReport = createServerFn({ method: "POST" })
           wrong_assumptions: aiResult.wrongAssumptions,
           why_it_will_fail: aiResult.whyItWillFail,
           next_moves: aiResult.nextMoves,
-          ai_model_used: "llama-3.1-70b-versatile",
+          ai_model_used: aiResult.model_used || "Unknown",
           tokens_used: aiResult.tokens_used,
           processing_time_ms: Date.now() - startTime,
           updated_at: new Date().toISOString(),

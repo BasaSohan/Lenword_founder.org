@@ -17,7 +17,10 @@ export function getServerConfig() {
     supabaseUrl: env("VITE_SUPABASE_URL") ?? env("SUPABASE_URL")!,
     supabaseAnonKey: env("VITE_SUPABASE_ANON_KEY") ?? env("SUPABASE_ANON_KEY")!,
     supabaseServiceKey: env("SUPABASE_SERVICE_ROLE_KEY")!,
-    groqApiKey: env("GROQ_API_KEY")!,
+    deepseekApiKey: env("DEEPSEEK_API_KEY"),
+    geminiApiKey: env("GEMINI_API_KEY"),
+    openaiApiKey: env("OPENAI_API_KEY"),
+    groqApiKey: env("GROQ_API_KEY"),
     siteUrl: env("SITE_URL") ?? "http://localhost:3000",
   };
 }

@@ -60,24 +60,22 @@ export const signUp = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }) => {
-    const config = getServerConfig();
-    const supabase = await getServerSupabase();
+    const adminAuth = getSupabaseServerClient().auth;
 
-    const { data: authData, error } = await supabase.auth.signUp({
+    const { data: authData, error } = await adminAuth.admin.createUser({
       email: data.email,
       password: data.password,
-      options: {
-        data: { full_name: data.full_name },
-        emailRedirectTo: `${config.siteUrl}/auth/verify`,
-      },
+      email_confirm: true,
+      user_metadata: { full_name: data.full_name },
     });
 
     if (error) throw new Error(error.message);
+    
     return {
       user: authData.user,
-      needsVerification: !authData.session,
-      access_token: authData.session?.access_token ?? null,
-      refresh_token: authData.session?.refresh_token ?? null,
+      needsVerification: false,
+      access_token: null,
+      refresh_token: null,
     };
   });
 
@@ -146,7 +144,29 @@ export const getProfile = createServerFn({ method: "GET" }).handler(async () => 
     .eq("id", session.user.id)
     .single();
 
-  if (error) throw new Error(error.message);
+  if (error) {
+    console.log("[getProfile] Profile not found, attempting to create one:", error.message);
+    const { data: newProfile, error: createError } = await admin
+      .from("profiles")
+      .insert({
+        id: session.user.id,
+        email: session.user.email!,
+        full_name: session.user.user_metadata?.full_name || session.user.email?.split("@")[0] || null,
+        role: "user",
+        plan: "free",
+        reports_used: 0,
+        reports_limit: 1,
+        onboarded: false,
+      })
+      .select()
+      .single();
+
+    if (createError) {
+      console.error("[getProfile] failed to auto-create profile:", createError);
+      throw new Error(createError.message);
+    }
+    return { profile: newProfile };
+  }
   return { profile: data };
 });
 

@@ -1,6 +1,5 @@
 import type { QuestionnaireResponse } from "../supabase/types";
-
-const GROQ_BASE = "https://api.groq.com/openai/v1";
+import { getServerConfig } from "../config.server";
 
 export interface DimensionDetail {
   score: number;
@@ -47,10 +46,69 @@ export interface AIValidationResult {
   whyItWillFail: FailureMode[];
   nextMoves: NextMove[];
   tokens_used: number;
+  model_used?: string;
 }
 
 function buildValidationPrompt(q: Partial<QuestionnaireResponse>, startupName: string): string {
   const nv = (v: unknown) => v ?? "Not provided";
+  
+  // Combine fields into the 9 high-level dimensions required by the AI
+  const problemClarity = [
+    `Statement: ${nv(q.problem_statement)}`,
+    `Urgency: ${nv(q.problem_urgency)}`,
+    `Evidence: ${nv(q.problem_evidence)}`
+  ].join("\\n");
+
+  const customerDefinition = [
+    `Target Audience: ${nv(q.problem_target_audience)}`,
+    `ICP: ${nv(q.icp_description)}`,
+    `Segments: ${nv(q.customer_segments)}`,
+    `Interviews: ${nv(q.customer_interviews_done)}`,
+    `Pain Intensity: ${nv(q.customer_pain_intensity)}`
+  ].join("\\n");
+
+  const solutionStrength = [
+    `Description: ${nv(q.solution_description)}`,
+    `Unique Value: ${nv(q.solution_unique_value)}`,
+    `How it works: ${nv(q.solution_how_it_works)}`,
+    `Unfair Advantage: ${nv(q.solution_unfair_advantage)}`
+  ].join("\\n");
+
+  const currentStage = [
+    `Team Size: ${nv(q.team_size)}`,
+    `Founders: ${nv(q.founders_description)}`,
+    `Runway: ${nv(q.runway_months)} months`,
+    `Funding Raised: ${nv(q.funding_raised)}`
+  ].join("\\n");
+
+  const competitivePositioning = [
+    `Competitors: ${nv(q.main_competitors)}`,
+    `Advantages: ${nv(q.competitive_advantages)}`,
+    `Differentiation: ${nv(q.market_differentiation)}`,
+    `Moat: ${nv(q.defensibility_moat)}`
+  ].join("\\n");
+
+  const businessModel = [
+    `Model: ${nv(q.business_model)}`,
+    `Pricing: ${nv(q.pricing_model)}`,
+    `Price Point: ${nv(q.price_point)}`,
+    `Unit Economics: ${nv(q.unit_economics)}`
+  ].join("\\n");
+
+  const customerAcquisition = [
+    `TAM/SAM/SOM: ${nv(q.market_tam_size)} / ${nv(q.market_sam_size)} / ${nv(q.market_som_size)}`,
+    `Growth Rate: ${nv(q.market_growth_rate)}`,
+    `Timing: ${nv(q.market_timing_why_now)}`
+  ].join("\\n");
+
+  const tractionEvidence = [
+    `Current Users: ${nv(q.current_users)}`,
+    `Revenue: ${nv(q.revenue_current)} (MRR: ${nv(q.revenue_monthly)})`,
+    `Growth Rate: ${nv(q.growth_rate)}`,
+    `Key Milestones: ${nv(q.key_milestones)}`,
+    `Notable Customers: ${nv(q.notable_customers)}`
+  ].join("\\n");
+
   return `You are a brutally honest startup analyst with 15 years of VC experience. You do not encourage. You do not soften.
 
 Your job is to pressure-test a startup idea submitted by a founder and return a structured JSON analysis.
@@ -60,78 +118,45 @@ Startup Name: ${startupName}
 The founder has submitted answers to the following questionnaire:
 
 === Section 1: The Problem ===
-- What problem are you solving? ${nv(q.problem_statement)}
-- Who experiences this problem? ${nv(q.problem_target_audience)}
-- How urgent is this problem? ${nv(q.problem_urgency)}
-- What evidence do you have? ${nv(q.problem_evidence)}
+- Problem Clarity:
+${problemClarity}
 
-=== Section 2: Your Solution ===
-- Describe your solution ${nv(q.solution_description)}
-- What is your unique value proposition? ${nv(q.solution_unique_value)}
-- How does it work? ${nv(q.solution_how_it_works)}
-- What is your unfair advantage? ${nv(q.solution_unfair_advantage)}
+=== Section 2: Your Customers ===
+- Customer Definition:
+${customerDefinition}
 
-=== Section 3: Market Opportunity ===
-- Total Addressable Market (TAM) ${nv(q.market_tam_size)}
-- Serviceable Addressable Market (SAM) ${nv(q.market_sam_size)}
-- Serviceable Obtainable Market (SOM) ${nv(q.market_som_size)}
-- Market growth rate ${nv(q.market_growth_rate)}
-- Why is NOW the right time? ${nv(q.market_timing_why_now)}
+=== Section 3: Your Solution ===
+- Solution Strength:
+${solutionStrength}
 
-=== Section 4: Your Customers ===
-- Ideal Customer Profile (ICP) ${nv(q.icp_description)}
-- Customer segments ${nv(q.customer_segments)}
-- How many customer interviews? ${nv(q.customer_interviews_done)}
-- What did you learn? ${nv(q.customer_evidence)}
-- How intense is the pain? ${nv(q.customer_pain_intensity)}
+=== Section 4: Current Stage ===
+- Stage:
+${currentStage}
 
-=== Section 5: Revenue Model ===
-- Business model ${nv(q.business_model)}
-- Pricing structure ${nv(q.pricing_model)}
-- Primary price point ${nv(q.price_point)}
-- Current revenue ${nv(q.revenue_current)}
-- Unit economics ${nv(q.unit_economics)}
+=== Section 5: Competition ===
+- Competitive Positioning:
+${competitivePositioning}
 
-=== Section 6: Competition ===
-- Who are your main competitors? ${nv(q.main_competitors)}
-- How are you better? ${nv(q.competitive_advantages)}
-- Key differentiator ${nv(q.market_differentiation)}
-- Defensibility moat ${nv(q.defensibility_moat)}
+=== Section 6: Revenue Model ===
+- Business Model:
+${businessModel}
 
-=== Section 7: The Team ===
-- Describe the founding team ${nv(q.founders_description)}
-- Total team size ${nv(q.team_size)}
-- Most relevant experience ${nv(q.relevant_experience)}
-- Advisors / mentors ${nv(q.advisors)}
-- Key team gaps ${nv(q.team_gaps)}
+=== Section 7: Customer Acquisition ===
+- Go-to-Market / Acquisition:
+${customerAcquisition}
 
-=== Section 8: Traction ===
-- Current users / customers ${nv(q.current_users)}
-- Monthly recurring revenue ${nv(q.revenue_monthly)}
-- Month-over-month growth ${nv(q.growth_rate)}
-- Key milestones achieved ${nv(q.key_milestones)}
-- Notable customers ${nv(q.notable_customers)}
-
-=== Section 9: Funding ===
-- Total funding raised so far ${nv(q.funding_raised)}
-- Current investors ${nv(q.current_investors)}
-- How much are you raising? ${nv(q.funding_seeking)}
-- Use of funds ${nv(q.use_of_funds)}
-- Current runway in months ${nv(q.runway_months)}
+=== Section 8: Traction Evidence ===
+- Traction / Progress:
+${tractionEvidence}
 
 Analyze across 6 dimensions (score each 0.0-10.0):
 
-1. problemClarity - Is the problem real, specific, and acute? Use the founder's stated problem and importance to judge specificity. Cross-check against Solution Strength — if the solution doesn't map cleanly onto the stated problem, or if the "why it matters better than alternatives" reasoning reveals the founder doesn't actually understand the problem, penalize this score.
-
-2. customerSpecificity - Is the target customer precisely defined (not a demographic)? Judge based on Customer Definition.
-
-3. marketRealism - Is there real evidence of demand and market size? Weight this heavily using Traction Evidence (real signal beats theoretical market sizing) and Current Stage (an Idea-stage startup making market-size claims with no Traction Evidence should score low here; Revenue-stage with real numbers should score higher). Also factor in Customer Acquisition — a vague or generic acquisition plan ("social media," "word of mouth") signals the founder hasn't validated that demand actually exists or is reachable.
-
-4. monetizationLogic - Does the revenue model hold up logically? Judge primarily from Business Model, but cross-check against Customer Acquisition — if the acquisition channel doesn't logically support the stated revenue model (e.g., high-touch enterprise pricing paired with a low-touch viral acquisition plan), penalize this score.
-
-5. competitiveAwareness - Does the founder understand the competitive landscape? Judge from Competitive Positioning, but cross-check against Solution Strength — if the claimed differentiation in Solution Strength contradicts or ignores the competitors named in Competitive Positioning, this is a red flag and should lower the score.
-
-6. executionFeasibility - Can this team realistically build and ship this? Weight this using Current Stage (claims should match the stage — an Idea-stage startup claiming a near-complete build is a red flag, while a stated Prototype/MVP/Revenue stage should show evidence consistent with that claim), Solution Strength (does the solution as described sound buildable, or is it hand-wavy), and Traction Evidence (real traction is the strongest evidence of execution capability; absence of any traction at later stages is a major red flag).
+1. problemClarity - Is the problem real, specific, and acute?
+2. customerSpecificity - Is the target customer precisely defined?
+3. marketRealism - Is there real evidence of demand and market size?
+4. monetizationLogic - Does the revenue model hold up logically?
+5. competitiveAwareness - Does the founder understand the competitive landscape?
+6. executionFeasibility - Can this team realistically build and ship this?
 
 Scoring rubric (apply to each dimension):
 - 0-3: Fatally weak. Generic, unresearched, or contradictory.
@@ -163,101 +188,184 @@ Output format:
   },
   "problemValidation": {
     "score": 0.0,
-    "analysis": "2-3 sentence analysis of the problem clarity, referencing whether Solution Strength logically addresses the stated problem.",
+    "analysis": "2-3 sentence analysis of the problem clarity.",
     "fix": "One specific, actionable fix."
   },
   "customerSpecificity": {
     "score": 0.0,
-    "analysis": "2-3 sentence analysis of how precisely the target customer is defined.",
-    "fix": "One specific, actionable fix to sharpen customer definition."
+    "analysis": "2-3 sentence analysis of customer definition.",
+    "fix": "One specific, actionable fix."
   },
   "marketValidation": {
     "score": 0.0,
-    "analysis": "2-3 sentence analysis of market demand evidence, referencing Current Stage, Traction Evidence, and the credibility of the Customer Acquisition plan.",
+    "analysis": "2-3 sentence analysis of market demand evidence.",
     "fix": "One specific, actionable fix."
   },
   "monetizationValidation": {
     "score": 0.0,
-    "analysis": "2-3 sentence analysis of the revenue model, referencing whether Customer Acquisition logically supports the Business Model.",
+    "analysis": "2-3 sentence analysis of the revenue model.",
     "fix": "One specific, actionable fix."
   },
   "competitiveLandscape": {
     "score": 0.0,
-    "analysis": "2-3 sentence analysis of competitive awareness, referencing whether Solution Strength's claimed differentiation holds up against the named Competitive Positioning.",
+    "analysis": "2-3 sentence analysis of competitive awareness.",
     "fix": "One specific, actionable fix."
   },
   "executionFeasibility": {
     "score": 0.0,
-    "analysis": "2-3 sentence analysis of whether this team can realistically build and ship this, referencing whether Current Stage and Traction Evidence are consistent with the claims made.",
-    "fix": "One specific, actionable fix to strengthen execution credibility."
+    "analysis": "2-3 sentence analysis of execution feasibility.",
+    "fix": "One specific, actionable fix."
   },
   "wrongAssumptions": [
-    { "text": "Assumption stated as a risk sentence.", "likelihood": 7, "impact": 8 },
-    { "text": "Assumption stated as a risk sentence.", "likelihood": 4, "impact": 6 },
-    { "text": "Assumption stated as a risk sentence.", "likelihood": 6, "impact": 9 }
+    { "text": "Assumption stated as a risk sentence.", "likelihood": 7, "impact": 8 }
   ],
   "whyItWillFail": [
-    { "title": "Failure mode title", "explanation": "2-sentence explanation of why this is a real risk.", "impactLevel": 4 },
-    { "title": "Failure mode title", "explanation": "2-sentence explanation of why this is a real risk.", "impactLevel": 3 },
-    { "title": "Failure mode title", "explanation": "2-sentence explanation of why this is a real risk.", "impactLevel": 5 }
+    { "title": "Failure mode title", "explanation": "2-sentence explanation of why this is a real risk.", "impactLevel": 4 }
   ],
   "nextMoves": [
-    { "title": "Action title", "task": "Specific task description." },
-    { "title": "Action title", "task": "Specific task description." },
     { "title": "Action title", "task": "Specific task description." }
   ]
-}`;
+}`
 }
 
-export async function runAIValidation(
-  questionnaire: Partial<QuestionnaireResponse>,
-  startupName: string,
-  groqApiKey: string,
-): Promise<AIValidationResult> {
-  const startTime = Date.now();
-  const prompt = buildValidationPrompt(questionnaire, startupName);
-
-  const response = await fetch(`${GROQ_BASE}/chat/completions`, {
+async function fetchFromOpenAICompatibleAPI(
+  url: string,
+  modelName: string,
+  apiKey: string | undefined,
+  prompt: string
+): Promise<{ content: string; tokensUsed: number }> {
+  if (!apiKey) {
+    throw new Error(`API key is missing for model ${modelName}`);
+  }
+  const response = await fetch(url, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${groqApiKey}`,
+      Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: "llama-3.1-70b-versatile",
+      model: modelName,
       messages: [
         {
           role: "system",
-          content:
-            "You are a startup validation AI. You ONLY output valid JSON. Never explain, never use markdown.",
+          content: "You are a startup validation AI. You ONLY output valid JSON. Never explain, never use markdown.",
         },
         { role: "user", content: prompt },
       ],
       temperature: 0.3,
-      max_tokens: 4000,
       response_format: { type: "json_object" },
     }),
   });
 
   if (!response.ok) {
-    const err = await response.text();
-    throw new Error(`Groq API error: ${err}`);
+    throw new Error(`API error: ${await response.text()}`);
   }
 
   const result = await response.json();
   const content = result.choices[0]?.message?.content;
-
   if (!content) throw new Error("Empty response from AI");
 
-  let parsed: Record<string, unknown>;
-  try {
-    parsed = JSON.parse(content);
-  } catch {
-    throw new Error("Failed to parse AI response as JSON");
+  return {
+    content,
+    tokensUsed: result.usage?.total_tokens ?? 0,
+  };
+}
+
+export async function runAIValidation(
+  questionnaire: Partial<QuestionnaireResponse>,
+  startupName: string,
+  config: ReturnType<typeof getServerConfig>
+): Promise<AIValidationResult> {
+  const prompt = buildValidationPrompt(questionnaire, startupName);
+
+  const fallbacks = [
+    {
+      name: "DeepSeek V4 Flash",
+      fn: async () =>
+        fetchFromOpenAICompatibleAPI(
+          "https://api.deepseek.com/v1/chat/completions",
+          "deepseek-chat",
+          config.deepseekApiKey || config.groqApiKey, // Fallback to groq if explicitly deepseek key missing but groq exists (if they use openrouter)
+          prompt
+        ),
+    },
+    {
+      name: "Gemini 2.5 Flash",
+      fn: async () =>
+        fetchFromOpenAICompatibleAPI(
+          "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", // Using Google's OpenAI compat endpoint
+          "gemini-2.5-flash",
+          config.geminiApiKey || config.groqApiKey,
+          prompt
+        ),
+    },
+    {
+      name: "OpenAI GPT",
+      fn: async () =>
+        fetchFromOpenAICompatibleAPI(
+          "https://api.openai.com/v1/chat/completions",
+          "gpt-4o-mini",
+          config.openaiApiKey || config.groqApiKey,
+          prompt
+        ),
+    },
+    {
+      name: "Groq Llama 3",
+      fn: async () =>
+        fetchFromOpenAICompatibleAPI(
+          "https://api.groq.com/openai/v1/chat/completions",
+          "llama-3.1-70b-versatile",
+          config.groqApiKey,
+          prompt
+        ),
+    },
+  ];
+
+  for (const fallback of fallbacks) {
+    try {
+      console.log(`[AI Validation] Trying model: ${fallback.name}`);
+      const { content, tokensUsed } = await fallback.fn();
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(content);
+      } catch {
+        throw new Error("Failed to parse AI response as JSON");
+      }
+      return {
+        ...(parsed as unknown as AIValidationResult),
+        tokens_used: tokensUsed,
+        model_used: fallback.name,
+      };
+    } catch (error) {
+      console.error(`[AI Validation] Model ${fallback.name} failed:`, error);
+      // Continue to the next fallback
+    }
   }
 
+  // Emergency Fallback if all APIs fail
+  console.log("[AI Validation] Using emergency static fallback");
   return {
-    ...(parsed as unknown as AIValidationResult),
-    tokens_used: result.usage?.total_tokens ?? 0,
+    verdict: "needs-work",
+    overallScore: 5.0,
+    fatalFlaw: "Automated analysis failed due to high load. Please regenerate the report.",
+    dimensionScores: {
+      problemClarity: 5.0,
+      customerSpecificity: 5.0,
+      marketRealism: 5.0,
+      monetizationLogic: 5.0,
+      competitiveAwareness: 5.0,
+      executionFeasibility: 5.0,
+    },
+    problemValidation: { score: 5.0, analysis: "AI Analysis unavailable.", fix: "Regenerate report." },
+    customerSpecificity: { score: 5.0, analysis: "AI Analysis unavailable.", fix: "Regenerate report." },
+    marketValidation: { score: 5.0, analysis: "AI Analysis unavailable.", fix: "Regenerate report." },
+    monetizationValidation: { score: 5.0, analysis: "AI Analysis unavailable.", fix: "Regenerate report." },
+    competitiveLandscape: { score: 5.0, analysis: "AI Analysis unavailable.", fix: "Regenerate report." },
+    executionFeasibility: { score: 5.0, analysis: "AI Analysis unavailable.", fix: "Regenerate report." },
+    wrongAssumptions: [{ text: "API is unreachable", likelihood: 10, impact: 10 }],
+    whyItWillFail: [{ title: "System Error", explanation: "The AI providers are currently experiencing high load.", impactLevel: 10 }],
+    nextMoves: [{ title: "Wait and retry", task: "Click regenerate report in 5 minutes." }],
+    tokens_used: 0,
+    model_used: "Emergency Fallback",
   };
 }

@@ -19,7 +19,7 @@ const createSchema = z.object({
   industry: z.string().optional().or(z.literal("")),
   stage: z.preprocess(
     (val) => (val === "" ? undefined : val),
-    z.enum(["idea", "validation", "mvp", "early_revenue"]).optional()
+    z.enum(["idea", "validation", "mvp", "early_revenue"]).optional(),
   ),
 });
 
